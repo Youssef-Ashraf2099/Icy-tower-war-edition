@@ -2,6 +2,10 @@ import { Game } from './engine/Game.js';
 import { assets } from './assets/AssetLoader.js';
 import { sounds } from './audio/SoundEffects.js';
 import { music } from './audio/MusicEngine.js';
+import { STORY_ACTS } from './story/StoryData.js';
+import { ENEMY_ARCHETYPES } from './combat/EnemyTypes.js';
+import { BOSS_ROSTER } from './combat/Bosses.js';
+import { ENEMY_TIERS } from './engine/Constants.js';
 
 window.addEventListener('DOMContentLoaded', async () => {
   const canvas = document.getElementById('game-canvas');
@@ -21,6 +25,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   // Setup DOM UI Buttons
   const btnStart = document.getElementById('btn-start');
   const btnStartCheckpoint = document.getElementById('btn-start-checkpoint');
+  const btnDossier = document.getElementById('btn-dossier');
+  const btnCloseDossier = document.getElementById('btn-close-dossier');
+  const dossierModal = document.getElementById('dossier-modal');
   const btnTutorial = document.getElementById('btn-tutorial');
   const btnCloseTutorial = document.getElementById('btn-close-tutorial');
   const btnRestart = document.getElementById('btn-restart');
@@ -42,6 +49,95 @@ window.addEventListener('DOMContentLoaded', async () => {
       game.startMission(game.unlockedCheckpoint);
     });
   }
+
+  // Story Dossier / Campaign Codex Modal
+  function populateDossier() {
+    const actsEl = document.getElementById('dtab-acts');
+    const enemiesEl = document.getElementById('dtab-enemies');
+    const bossesEl = document.getElementById('dtab-bosses');
+
+    if (actsEl) {
+      actsEl.innerHTML = STORY_ACTS.map((act) => `
+        <div class="dossier-card">
+          <div class="dossier-card-head">
+            <span class="dossier-badge cyan">${act.floors}</span>
+            <strong class="dossier-card-title">${act.title}</strong>
+            <span class="dossier-badge red">BOSS: ${act.boss}</span>
+          </div>
+          <p class="dossier-card-desc">${act.summary}</p>
+          <div class="dossier-card-foot">
+            <span class="dossier-sector-lbl">${act.sector}</span>
+            <button class="btn-replay-cutscene" data-cutscene="${act.cutsceneId}">▶ WATCH CUTSCENE</button>
+          </div>
+        </div>
+      `).join('');
+
+      actsEl.querySelectorAll('.btn-replay-cutscene').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cid = btn.getAttribute('data-cutscene');
+          if (dossierModal) dossierModal.classList.remove('active');
+          game.cutscenes.play(cid, () => {
+            game.state = 'MENU';
+            if (mainMenuModal) mainMenuModal.classList.add('active');
+          });
+        });
+      });
+    }
+
+    if (enemiesEl) {
+      const tiersHtml = `<div class="dossier-tier-strip">${Object.values(ENEMY_TIERS).map((t) =>
+        `<span class="dossier-tier-pill" style="border-color:${t.color};color:${t.color}">T${t.badge} ${t.name} (${t.hpMult}× HP${t.hasShield ? ' + SHIELD' : ''})</span>`
+      ).join('')}</div>`;
+      enemiesEl.innerHTML = tiersHtml + Object.values(ENEMY_ARCHETYPES).map((e) => `
+        <div class="dossier-card compact">
+          <div class="dossier-card-head">
+            <strong class="dossier-card-title">${e.name}</strong>
+            <span class="dossier-badge amber">SECTOR ${e.sectorMin}+</span>
+            <span class="dossier-badge cyan">HP ${e.baseHp} · +${e.baseScore} PTS</span>
+          </div>
+          <p class="dossier-card-desc">${e.role}</p>
+        </div>
+      `).join('');
+    }
+
+    if (bossesEl) {
+      bossesEl.innerHTML = Object.values(BOSS_ROSTER).map((b) => `
+        <div class="dossier-card compact">
+          <div class="dossier-card-head">
+            <span class="dossier-badge red">FL-${b.floor}</span>
+            <strong class="dossier-card-title">${b.name}</strong>
+            <span class="dossier-badge amber">${b.maxPhases} PHASES · ${b.hp} HP</span>
+          </div>
+          <p class="dossier-card-desc"><strong>Methods:</strong> ${b.methods.join(' · ')} &nbsp;|&nbsp; <strong>Enraged:</strong> ${b.enragedMethod}</p>
+        </div>
+      `).join('');
+    }
+  }
+
+  if (btnDossier && dossierModal) {
+    btnDossier.addEventListener('click', () => {
+      populateDossier();
+      dossierModal.classList.add('active');
+    });
+  }
+
+  if (btnCloseDossier && dossierModal) {
+    btnCloseDossier.addEventListener('click', () => {
+      dossierModal.classList.remove('active');
+    });
+  }
+
+  const dTabBtns = document.querySelectorAll('.dossier-tab-btn');
+  const dTabPanes = document.querySelectorAll('.dossier-tab-pane');
+  dTabBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      dTabBtns.forEach((b) => b.classList.remove('active'));
+      dTabPanes.forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      const target = document.getElementById(btn.getAttribute('data-dtab'));
+      if (target) target.classList.add('active');
+    });
+  });
 
   // Settings & Briefing Modal Opener
   if (btnTutorial) {

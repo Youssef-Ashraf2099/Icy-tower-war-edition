@@ -1,3 +1,5 @@
+import { spriteAtlas } from './SpriteAtlas.js';
+
 // Processes an Image element into an offscreen canvas with background removal (transparent cutout)
 export function removeCheckerboardBackground(sourceImg) {
   if (!sourceImg) return null;
@@ -77,7 +79,12 @@ export class AssetLoader {
       pickupRpg: '/assets/pickup_rpg.png',
       pickupRailgun: '/assets/pickup_railgun.png',
       pickupRifle: '/assets/pickup_rifle.png',
-      crateAmmo: '/assets/crate_ammo.png'
+      crateAmmo: '/assets/crate_ammo.png',
+      // New Story, Boss & Enemy Expansion Assets
+      portraitsSheet: '/assets/story/portraits_sheet.png',
+      cutsceneIntro: '/assets/story/cutscene_intro.png',
+      bossesExpanded: '/assets/enemies/bosses_sheet.png',
+      enemiesExpanded: '/assets/enemies/enemies_new_sheet.png'
     };
 
     const keys = Object.keys(manifest);
@@ -115,9 +122,9 @@ export class AssetLoader {
       });
     });
 
-    await Promise.all(promises);
+    await Promise.all([...promises, spriteAtlas.loadAll()]);
     this.loaded = true;
-    console.log('[AssetLoader] All assets loaded and transparency processed.');
+    console.log('[AssetLoader] All assets and clean sprite atlases loaded.');
   }
 
   getImage(key) {

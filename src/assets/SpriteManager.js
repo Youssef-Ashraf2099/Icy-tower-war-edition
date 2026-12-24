@@ -1,4 +1,6 @@
 import { assets } from './AssetLoader.js';
+import { spriteAtlas } from './SpriteAtlas.js';
+import { ENEMY_TIERS } from '../engine/Constants.js';
 
 export class SpriteManager {
   constructor() {
@@ -21,6 +23,8 @@ export class SpriteManager {
     this.crateRedImg = assets.getImage('crateRed');
     this.uiBadgesImg = assets.getImage('uiBadges');
     this.bossImg = assets.getImage('bossGunship');
+    this.bossesExpandedImg = assets.getImage('bossesExpanded');
+    this.enemiesExpandedImg = assets.getImage('enemiesExpanded');
     this.bgImg = assets.getImage('background');
     this.wallColumnImg = assets.getImage('wallColumn');
     this.pickupShotgunImg = assets.getImage('pickupShotgun');
@@ -31,7 +35,7 @@ export class SpriteManager {
     this.ready = true;
   }
 
-  // Draw 3-piece modular platform using transparent high-res tileset
+  // Draw 3-piece modular platform using cleaned transparent high-res tileset
   drawPlatform(ctx, type, x, y, width, height, isHazardDestroyed = false) {
     if (!this.platformsImg) {
       ctx.fillStyle = type === 'ICE' ? '#38bdf8' : type === 'BOUNCE' ? '#10b981' : type === 'HAZARD' ? '#ef4444' : '#475569';
@@ -39,11 +43,11 @@ export class SpriteManager {
       return;
     }
 
-    let sy = 62;
-    let sh = 135;
+    let sy = 60;
+    let sh = 140;
     if (type === 'ICE') { sy = 264; sh = 135; }
-    else if (type === 'CRUMBLING') { sy = 458; sh = 115; }
-    else if (type === 'BOUNCE') { sy = 652; sh = 130; }
+    else if (type === 'CRUMBLING') { sy = 466; sh = 108; }
+    else if (type === 'BOUNCE') { sy = 656; sh = 128; }
     else if (type === 'HAZARD') { sy = 864; sh = 115; }
 
     const capW = 24;
@@ -56,11 +60,11 @@ export class SpriteManager {
     }
 
     // Left cap
-    ctx.drawImage(this.platformsImg, 30, sy, 180, sh, x, y - 4, capW, height + 8);
+    ctx.drawImage(this.platformsImg, 36, sy, 168, sh, x, y - 4, capW, height + 8);
     // Center tiled stretch
-    ctx.drawImage(this.platformsImg, 240, sy, 520, sh, x + capW, y - 4, centerW, height + 8);
+    ctx.drawImage(this.platformsImg, 246, sy, 512, sh, x + capW, y - 4, centerW, height + 8);
     // Right cap
-    ctx.drawImage(this.platformsImg, 780, sy, 180, sh, x + width - capW, y - 4, capW, height + 8);
+    ctx.drawImage(this.platformsImg, 796, sy, 168, sh, x + width - capW, y - 4, capW, height + 8);
 
     ctx.restore();
   }
@@ -98,10 +102,8 @@ export class SpriteManager {
     }
 
     ctx.save();
-    // Kick back along gun barrel axis
     ctx.translate(-recoil * 6, 0);
 
-    // Draw the weapon sprite
     ctx.drawImage(
       this.weaponsHdImg,
       sx, sy, sw, sh,
@@ -109,7 +111,6 @@ export class SpriteManager {
       targetW, targetH
     );
 
-    // Muzzle flash when firing
     if (isShooting) {
       const flashColor = weaponType === 'RAILGUN' ? '#00f0ff' : weaponType === 'RPG' ? '#ffaa00' : '#ffff44';
       ctx.fillStyle = flashColor;
@@ -120,7 +121,6 @@ export class SpriteManager {
       ctx.ellipse(barrelTipX, barrelTipY, 7, 4, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Sharp directional muzzle spike
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -134,7 +134,7 @@ export class SpriteManager {
     ctx.restore();
   }
 
-  // Draw Hero Commando with Acrobatics, Rigged Aiming, Wall Dynamics, and Modular Weapon Holding
+  // Draw Hero Commando with Full Acrobatics (Air-Dash, Combat Slide, Corkscrew, Grapple, Wall-Slide/Kick, Flip, Stomp)
   drawHero(ctx, info) {
     const {
       action = 'IDLE',
@@ -145,7 +145,11 @@ export class SpriteManager {
       isShooting = false,
       recoil = 0,
       wallKickFacing = 1,
-      runAnimTimer = 0
+      runAnimTimer = 0,
+      dashDirX = 1,
+      dashDirY = 0,
+      isInvulnerable = false,
+      corkscrewProgress = 0
     } = info;
 
     if (!this.heroModularImg && !this.heroImg) {
@@ -154,28 +158,54 @@ export class SpriteManager {
       return;
     }
 
-    // 1. Acrobatic Wall Slide with Friction Sparks
-    if (action === 'WALL_SLIDE' && this.heroWallAcroImg) {
+    // Subtle holographic cyan shimmer during Air-Dash invulnerability frames
+    if (isInvulnerable) {
+      ctx.shadowColor = '#00f0ff';
+      ctx.shadowBlur = 22;
+    }
+
+    // 1. Tactical Air-Dash / Supersonic Blink Roll (cleaned hero_wall_acro row 2 frames 0-1)
+    if (action === 'AIR_DASH' && this.heroWallAcroImg) {
+      const f = spriteAtlas.getFrame('heroWallAcro', 'dashSlide', Math.floor(Date.now() / 55) % 2)
+        || { x: 0, y: 480, w: 320, h: 240 };
+      const facingSign = dashDirX < -0.1 ? -1 : (dashDirX > 0.1 ? 1 : (isFacingLeft ? -1 : 1));
+      const tilt = Math.atan2(dashDirY, Math.abs(dashDirX) || 1) * 0.45;
+      ctx.save();
+      ctx.scale(facingSign, 1);
+      ctx.rotate(tilt);
+
+      // Sonic cyan ring aura
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(-6, 0, 34, 22, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.drawImage(this.heroWallAcroImg, f.x, f.y, f.w, f.h, -38, -28, 76, 56);
+      ctx.restore();
+      return;
+    }
+
+    // 2. Combat Boost Slide (cleaned hero_wall_acro row 2 frame 2)
+    if (action === 'SLIDE' && this.heroWallAcroImg) {
+      const f = spriteAtlas.getFrame('heroWallAcro', 'dashSlide', 2)
+        || { x: 640, y: 480, w: 320, h: 240 };
       ctx.save();
       ctx.scale(isFacingLeft ? -1 : 1, 1);
+      ctx.drawImage(this.heroWallAcroImg, f.x, f.y, f.w, f.h, -38, -18, 76, 48);
 
-      // WALL_ACTIONS_0: Commando gripping wall girder while sliding
-      ctx.drawImage(this.heroWallAcroImg, 104, 30, 203, 264, -24, -28, 48, 56);
-
-      // Glowing wall friction sparks spraying off the boots
+      // Sliding boot friction glow
       ctx.fillStyle = '#00f0ff';
       ctx.shadowColor = '#00f0ff';
       ctx.shadowBlur = 12;
-      const sparkY = 24 + Math.random() * 6;
       ctx.beginPath();
-      ctx.arc(-14, sparkY, 3, 0, Math.PI * 2);
+      ctx.ellipse(-18, 22, 14, 3, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
 
-      // Draw equipped weapon held ready
+      // Weapon held forward low while sliding
       ctx.save();
-      ctx.translate(-2, -8);
-      ctx.rotate(0.35); // Aiming diagonally down-forward
+      ctx.translate(10, 0);
       this.drawEquippedWeapon(ctx, weaponType, isFacingLeft, isShooting, recoil);
       ctx.restore();
 
@@ -183,24 +213,72 @@ export class SpriteManager {
       return;
     }
 
-    // 2. Acrobatic Wall Kick Rebound
+    // 3. Corkscrew Spin-Cancel (cleaned hero_wall_acro row 1 spin frames + double energy rings)
+    if (action === 'CORKSCREW' && this.heroWallAcroImg) {
+      const fIdx = Math.floor(corkscrewProgress * 6) % 3;
+      const f = spriteAtlas.getFrame('heroWallAcro', 'spinRoll', fIdx)
+        || { x: fIdx * 320, y: 240, w: 320, h: 240 };
+      ctx.save();
+      ctx.scale(isFacingLeft ? -1 : 1, 1);
+      ctx.rotate(corkscrewProgress * Math.PI * 4);
+
+      ctx.strokeStyle = '#ffd700';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#00f0ff';
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, Math.PI * 1.65);
+      ctx.stroke();
+
+      ctx.drawImage(this.heroWallAcroImg, f.x, f.y, f.w, f.h, -30, -28, 60, 56);
+      ctx.restore();
+      return;
+    }
+
+    // 4. Acrobatic Wall Slide (cleaned hero_wall_acro row 0 frame 0 — ZERO concrete slab!)
+    if (action === 'WALL_SLIDE' && this.heroWallAcroImg) {
+      const f = spriteAtlas.getFrame('heroWallAcro', 'wallActions', 0)
+        || { x: 0, y: 0, w: 320, h: 240 };
+      ctx.save();
+      ctx.scale(wallKickFacing > 0 ? -1 : 1, 1);
+      ctx.drawImage(this.heroWallAcroImg, f.x, f.y, f.w, f.h, -32, -30, 64, 60);
+
+      // Glowing wall friction sparks
+      ctx.fillStyle = '#00f0ff';
+      ctx.shadowColor = '#00f0ff';
+      ctx.shadowBlur = 12;
+      const sparkY = 22 + Math.random() * 6;
+      ctx.beginPath();
+      ctx.arc(16, sparkY, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      ctx.save();
+      ctx.translate(-4, -6);
+      ctx.rotate(0.25);
+      this.drawEquippedWeapon(ctx, weaponType, false, isShooting, recoil);
+      ctx.restore();
+
+      ctx.restore();
+      return;
+    }
+
+    // 5. Acrobatic Wall Kick Rebound (cleaned hero_wall_acro row 0 frame 1 — ZERO concrete slab!)
     if (action === 'WALL_KICK' && this.heroWallAcroImg) {
+      const f = spriteAtlas.getFrame('heroWallAcro', 'wallActions', 1)
+        || { x: 320, y: 0, w: 320, h: 240 };
       ctx.save();
       ctx.scale(wallKickFacing, 1);
+      ctx.drawImage(this.heroWallAcroImg, f.x, f.y, f.w, f.h, -34, -30, 68, 60);
 
-      // WALL_ACTIONS_1: Commando jet boots kicking off wall girder
-      ctx.drawImage(this.heroWallAcroImg, 379, 30, 286, 315, -26, -28, 52, 58);
-
-      // Jet burst propulsion flare off the wall
       ctx.fillStyle = '#00f0ff';
       ctx.shadowColor = '#00f0ff';
       ctx.shadowBlur = 16;
       ctx.beginPath();
-      ctx.ellipse(-20, 16, 8, 4, 0, 0, Math.PI * 2);
+      ctx.ellipse(-20, 14, 9, 4, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
 
-      // Draw equipped weapon in hands
       ctx.save();
       ctx.translate(6, -6);
       ctx.rotate(-0.2);
@@ -211,32 +289,32 @@ export class SpriteManager {
       return;
     }
 
-    // 3. Acrobatic 360° Somersault Flip (Super-Jump / High-Velocity Air Rebound)
-    if (action === 'FLIP') {
+    // 6. Acrobatic 360° Somersault Flip (Super-Jump / Double Jump / Grapple Release)
+    if (action === 'FLIP' || action === 'GRAPPLE') {
       const sourceImg = this.heroModularImg || this.heroAcrobaticsImg;
       if (sourceImg) {
         ctx.save();
         ctx.scale(isFacingLeft ? -1 : 1, 1);
-        ctx.rotate(flipProgress * Math.PI * 2 * (isFacingLeft ? -1 : 1));
+        if (action === 'FLIP') {
+          ctx.rotate(flipProgress * Math.PI * 2 * (isFacingLeft ? -1 : 1));
+        }
 
-        // Aerodynamic glowing cyan slipstream vortex ring
-        ctx.strokeStyle = 'rgba(0, 240, 255, 0.75)';
+        ctx.strokeStyle = action === 'GRAPPLE' ? 'rgba(56, 189, 248, 0.9)' : 'rgba(0, 240, 255, 0.75)';
         ctx.lineWidth = 3;
         ctx.shadowColor = '#00f0ff';
         ctx.shadowBlur = 12;
         ctx.beginPath();
-        ctx.arc(0, 0, 26, 0, Math.PI * 2 * (flipProgress + 0.35));
+        ctx.arc(0, 0, 26, 0, Math.PI * 2 * (action === 'GRAPPLE' ? 0.85 : flipProgress + 0.35));
         ctx.stroke();
         ctx.shadowBlur = 0;
 
-        // Choose flip tuck frame
         const flipFrames = [
           { sx: 36, sy: 553, sw: 215, sh: 179, w: 48, h: 44 },
           { sx: 302, sy: 537, sw: 190, sh: 180, w: 44, h: 48 },
           { sx: 532, sy: 537, sw: 221, sh: 210, w: 48, h: 48 },
           { sx: 793, sy: 517, sw: 190, sh: 232, w: 46, h: 52 }
         ];
-        const fIdx = Math.min(3, Math.floor(flipProgress * 4));
+        const fIdx = action === 'GRAPPLE' ? 3 : Math.min(3, Math.floor(flipProgress * 4));
         const f = flipFrames[fIdx];
 
         if (this.heroModularImg) {
@@ -245,7 +323,6 @@ export class SpriteManager {
           ctx.drawImage(this.heroAcrobaticsImg, 56, 71, 208, 178, -24, -21, 48, 42);
         }
 
-        // Equipped weapon held tight in tactical flip position
         ctx.save();
         ctx.translate(2, -2);
         this.drawEquippedWeapon(ctx, weaponType, false, isShooting, recoil);
@@ -256,28 +333,22 @@ export class SpriteManager {
       }
     }
 
-    // 4. Supersonic Dive Stomp
+    // 7. Supersonic Dive Stomp (cleaned hero_acrobatics dive sprite)
     if (action === 'STOMP') {
-      const sourceImg = this.heroWallAcroImg || this.heroAcrobaticsImg;
-      if (sourceImg) {
+      if (this.heroAcrobaticsImg) {
         ctx.save();
-        ctx.rotate(Math.PI / 2); // Downward aerodynamic dive
-        if (this.heroWallAcroImg) {
-          ctx.drawImage(this.heroWallAcroImg, 34, 789, 614, 216, -34, -18, 68, 36);
-        } else {
-          ctx.drawImage(this.heroAcrobaticsImg, 89, 722, 403, 200, -32, -18, 64, 36);
-        }
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(this.heroAcrobaticsImg, 80, 720, 415, 245, -34, -20, 68, 40);
 
-        // Twin supersonic rocket trails streaming behind boots
         ctx.strokeStyle = '#00f0ff';
         ctx.lineWidth = 3;
         ctx.shadowColor = '#00f0ff';
         ctx.shadowBlur = 14;
         ctx.beginPath();
         ctx.moveTo(-32, -6);
-        ctx.lineTo(-72, -6);
+        ctx.lineTo(-76, -6);
         ctx.moveTo(-32, 6);
-        ctx.lineTo(-72, 6);
+        ctx.lineTo(-76, 6);
         ctx.stroke();
         ctx.shadowBlur = 0;
 
@@ -286,28 +357,23 @@ export class SpriteManager {
       }
     }
 
-    // 5. Rigged Grounded & Airborne Commando (Unarmed Base + Aim Tracking + Dynamic Weapon)
+    // 8. Rigged Grounded & Airborne Commando (Unarmed Base + Aim Tracking + Dynamic Weapon)
     if (this.heroModularImg) {
-      // Calculate aim angle normalized in local facing coordinates
       const localAngle = isFacingLeft ? Math.PI - aimAngle : aimAngle;
       let normAngle = localAngle;
       while (normAngle > Math.PI) normAngle -= Math.PI * 2;
       while (normAngle < -Math.PI) normAngle += Math.PI * 2;
 
-      // Dynamic torso rotational pitch (leans smoothly towards the crosshair)
       const torsoTilt = Math.max(-0.20, Math.min(0.20, normAngle * 0.28));
 
-      // Select unarmed torso frame based on aim pitch
-      // TORSOS_1: Aiming UP, TORSOS_2: Aiming DOWN, TORSOS_0: Level aim
-      let torsoFrame = { sx: 61, sy: 286, sw: 139, sh: 184 }; // Level
+      let torsoFrame = { sx: 61, sy: 286, sw: 139, sh: 184 };
       if (normAngle < -0.32) {
-        torsoFrame = { sx: 312, sy: 286, sw: 139, sh: 184 }; // Aim UP
+        torsoFrame = { sx: 312, sy: 286, sw: 139, sh: 184 };
       } else if (normAngle > 0.32) {
-        torsoFrame = { sx: 558, sy: 292, sw: 134, sh: 178 }; // Aim DOWN
+        torsoFrame = { sx: 558, sy: 292, sw: 134, sh: 178 };
       }
 
-      // Select lower body leg frame
-      let legFrame = { sx: 696, sy: 61, sw: 129, sh: 153 }; // Idle stance
+      let legFrame = { sx: 696, sy: 61, sw: 129, sh: 153 };
       if (action === 'RUN') {
         const runCycle = [
           { sx: 25, sy: 61, sw: 165, sh: 159 },
@@ -318,7 +384,6 @@ export class SpriteManager {
         const fIdx = Math.floor((runAnimTimer || Date.now() / 110)) % 4;
         legFrame = runCycle[fIdx];
       } else if (action === 'STRAFE') {
-        // Reversed tactical combat strafe (moonwalk combat stride while aiming forward)
         const strafeCycle = [
           { sx: 844, sy: 61, sw: 160, sh: 159 },
           { sx: 532, sy: 61, sw: 118, sh: 159 },
@@ -328,21 +393,18 @@ export class SpriteManager {
         const fIdx = Math.floor((runAnimTimer || Date.now() / 110)) % 4;
         legFrame = strafeCycle[fIdx];
       } else if (action === 'JUMP') {
-        // Airborne jump reach
         legFrame = { sx: 793, sy: 517, sw: 190, sh: 232 };
       }
 
       ctx.save();
       ctx.scale(isFacingLeft ? -1 : 1, 1);
 
-      // A. Draw Lower Body (Legs & Boots)
       ctx.drawImage(
         this.heroModularImg,
         legFrame.sx, legFrame.sy, legFrame.sw, legFrame.sh,
         -20, -6, 40, 36
       );
 
-      // B. Draw Upper Body (Unarmed Torso & Helmet - Tilts dynamically with spine)
       ctx.save();
       ctx.translate(0, 2);
       ctx.rotate(torsoTilt);
@@ -352,17 +414,10 @@ export class SpriteManager {
         -18, -44, 36, 48
       );
 
-      // C. Draw Rigged Shoulder, Glove & Equipped Weapon (ONLY 1 WEAPON - 360° Cursor Aim)
-      // Shoulder pivot is mounted directly onto the tilted torso chest socket!
-      const shoulderX = 0;
-      const shoulderY = -22;
       ctx.save();
-      ctx.translate(shoulderX, shoulderY);
-
-      // Rotate arm & weapon directly along target line of sight
+      ctx.translate(0, -22);
       ctx.rotate(normAngle - torsoTilt);
 
-      // Tactical cybernetic glove & sleeve
       ctx.fillStyle = '#1e293b';
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 1;
@@ -371,122 +426,114 @@ export class SpriteManager {
       ctx.fill();
       ctx.stroke();
 
-      // Support fore-end grip arm
       ctx.drawImage(this.heroModularImg, 41, 788, 185, 189, -7, -6, 20, 16);
-
-      // Dynamically render the equipped weapon in hands!
       this.drawEquippedWeapon(ctx, weaponType, isFacingLeft, isShooting, recoil);
 
-      ctx.restore(); // shoulder
-      ctx.restore(); // torso
-      ctx.restore(); // facing
+      ctx.restore();
+      ctx.restore();
+      ctx.restore();
       return;
     }
 
-    // Fallback: Legacy Monolithic Commando
-    let sx = 45, sy = 35, sw = 160, sh = 215;
-    let targetW = 48, targetH = 58;
-    if (action === 'JUMP') {
-      sx = 45; sy = 510; sw = 160; sh = 270;
-      targetW = 46; targetH = 64;
-    } else if (action === 'RUN' || action === 'STRAFE') {
-      const runFrame = Math.floor(Date.now() / 110) % 4;
-      sx = 35 + runFrame * 195;
-      sy = 275; sw = 175; sh = 220;
-      targetW = 50; targetH = 58;
-    }
-
-    ctx.save();
-    ctx.scale(isFacingLeft ? -1 : 1, 1);
-    ctx.drawImage(this.heroImg, sx, sy, sw, sh, -targetW / 2, -targetH / 2, targetW, targetH);
-    ctx.restore();
+    ctx.fillStyle = '#00f0ff';
+    ctx.fillRect(-18, -27, 36, 54);
   }
 
   // Draw High-Tech Sci-Fi Fortress Modular Wall Pillars along Left & Right Screen Edges
   drawFortressWalls(ctx, width, height, cameraY) {
     const wallW = 46;
     const tileH = 512;
-    // Parallax scrolling gives an awesome sensation of height climb
     const scrollY = (cameraY * 0.42) % tileH;
     const startY = -scrollY - tileH;
     const endY = height + tileH;
     const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.005);
 
-    // A. Left Wall (Pillar with hazard girder and neon cyan conduit facing into arena)
+    const renderWallSide = () => {
+      if (this.wallColumnImg) {
+        for (let y = startY; y < endY; y += tileH) {
+          ctx.drawImage(this.wallColumnImg, 0, y, wallW, tileH);
+        }
+      } else {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, wallW, height);
+      }
+
+      ctx.strokeStyle = '#00f0ff';
+      ctx.shadowColor = '#00f0ff';
+      ctx.shadowBlur = 8 * pulse;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(wallW - 2, 0);
+      ctx.lineTo(wallW - 2, height);
+      ctx.stroke();
+
+      for (let by = (-(cameraY * 0.42) % 180); by < height + 180; by += 180) {
+        ctx.fillStyle = '#ffaa00';
+        ctx.shadowColor = '#ffaa00';
+        ctx.shadowBlur = 10 * pulse;
+        ctx.fillRect(wallW - 5, by - 4, 4, 8);
+      }
+      ctx.shadowBlur = 0;
+    };
+
     ctx.save();
-    if (this.wallColumnImg) {
-      for (let y = startY; y < endY; y += tileH) {
-        ctx.drawImage(this.wallColumnImg, 0, y, wallW, tileH);
-      }
-    } else {
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, wallW, height);
-      ctx.fillStyle = '#ffaa00';
-      for (let y = 0; y < height; y += 75) {
-        ctx.fillRect(6, y, 6, 22);
-      }
-    }
-
-    // Glowing Neon Cyan Running Strip along Left Wall Interior Edge
-    ctx.strokeStyle = '#00f0ff';
-    ctx.shadowColor = '#00f0ff';
-    ctx.shadowBlur = 8 * pulse;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(wallW - 2, 0);
-    ctx.lineTo(wallW - 2, height);
-    ctx.stroke();
-
-    // Strobe Marker LED Beacons on Left Wall
-    for (let by = (-(cameraY * 0.42) % 180); by < height + 180; by += 180) {
-      ctx.fillStyle = '#ffaa00';
-      ctx.shadowColor = '#ffaa00';
-      ctx.shadowBlur = 10 * pulse;
-      ctx.fillRect(wallW - 5, by - 4, 4, 8);
-    }
-    ctx.shadowBlur = 0;
+    renderWallSide();
     ctx.restore();
 
-    // B. Right Wall (Horizontally Mirrored so hazard girder and conduit face inwards)
     ctx.save();
     ctx.translate(width, 0);
     ctx.scale(-1, 1);
-
-    if (this.wallColumnImg) {
-      for (let y = startY; y < endY; y += tileH) {
-        ctx.drawImage(this.wallColumnImg, 0, y, wallW, tileH);
-      }
-    } else {
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, wallW, height);
-      ctx.fillStyle = '#ffaa00';
-      for (let y = 0; y < height; y += 75) {
-        ctx.fillRect(6, y, 6, 22);
-      }
-    }
-
-    // Glowing Neon Cyan Running Strip along Right Wall Interior Edge
-    ctx.strokeStyle = '#00f0ff';
-    ctx.shadowColor = '#00f0ff';
-    ctx.shadowBlur = 8 * pulse;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(wallW - 2, 0);
-    ctx.lineTo(wallW - 2, height);
-    ctx.stroke();
-
-    // Strobe Marker LED Beacons on Right Wall
-    for (let by = (-(cameraY * 0.42) % 180); by < height + 180; by += 180) {
-      ctx.fillStyle = '#ffaa00';
-      ctx.shadowColor = '#ffaa00';
-      ctx.shadowBlur = 10 * pulse;
-      ctx.fillRect(wallW - 5, by - 4, 4, 8);
-    }
-    ctx.shadowBlur = 0;
+    renderWallSide();
     ctx.restore();
   }
 
-  // Draw Enemy Drone with animated thrusters, dynamic player tracking optic sensor, and aiming turret
+  // Draw Tier Badge & Overshield Halo for Veteran / Elite / Apex Enemies
+  drawEnemyTierOverlay(ctx, enemy, screenY) {
+    const tier = enemy.tier || 1;
+    const tierCfg = ENEMY_TIERS[tier] || ENEMY_TIERS[1];
+
+    // Apex regenerating energy overshield aura
+    if (enemy.overshield && enemy.overshield > 0) {
+      ctx.save();
+      ctx.strokeStyle = '#ff2a85';
+      ctx.shadowColor = '#ff2a85';
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.ellipse(
+        enemy.x + enemy.width / 2,
+        screenY + enemy.height / 2,
+        enemy.width * 0.62,
+        enemy.height * 0.58,
+        0, 0, Math.PI * 2
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Tier rank badge for T2+ enemies
+    if (tier >= 2) {
+      const cx = enemy.x + enemy.width / 2;
+      const by = screenY - 18;
+      ctx.save();
+      ctx.fillStyle = 'rgba(8, 12, 22, 0.9)';
+      ctx.strokeStyle = tierCfg.color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(cx - 15, by - 10, 30, 12, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '900 8px Orbitron, sans-serif';
+      ctx.fillStyle = tierCfg.color;
+      ctx.textAlign = 'center';
+      ctx.fillText(`T${tierCfg.badge}`, cx, by - 1);
+      ctx.restore();
+    }
+  }
+
+  // Draw Cleaned Seeker Drone with full 6-clip Atlas (Idle, Fly, Charge Laser, Fire Laser, Damage)
   drawDrone(ctx, drone, screenY) {
     if (!this.droneImg) {
       ctx.fillStyle = '#ff2a4b';
@@ -496,158 +543,43 @@ export class SpriteManager {
       return;
     }
 
-    const hoverFrame = Math.floor(Date.now() / 140) % 5;
-    const sx = 10 + hoverFrame * 165;
-    const sy = 40;
-    const sw = 155;
-    const sh = 105;
-
-    // Calculate local aim angle
-    let localAimAngle = drone.aimAngle || 0;
-    if (drone.facing < 0) {
-      localAimAngle = Math.PI - localAimAngle;
+    let clip = 'idle';
+    let speed = 130;
+    if (drone.hitFlash && drone.hitFlash > 0) {
+      clip = 'damage';
+      speed = 90;
+    } else if (drone.shootFlash && drone.shootFlash > 0) {
+      clip = 'fireLaser';
+      speed = 60;
+    } else if (drone.aiState === 'TELEGRAPH' || (drone.shootCooldown < 0.7 && drone.shootCooldown > 0)) {
+      clip = 'chargeLaser';
+      speed = 110;
+    } else if (Math.abs(drone.vx || 0) > 25) {
+      clip = 'fly';
+      speed = 110;
     }
+
+    const frameIdx = Math.floor(Date.now() / speed);
+    const f = spriteAtlas.getFrame('drone', clip, frameIdx) || { x: 0, y: 0, w: 170, h: 168 };
+
+    let localAimAngle = drone.aimAngle || 0;
+    if (drone.facing < 0) localAimAngle = Math.PI - localAimAngle;
     while (localAimAngle > Math.PI) localAimAngle -= Math.PI * 2;
     while (localAimAngle < -Math.PI) localAimAngle += Math.PI * 2;
-    const clampedAngle = Math.max(-0.8, Math.min(0.8, localAimAngle));
+    const clampedAngle = Math.max(-0.85, Math.min(0.85, localAimAngle));
 
     ctx.save();
     ctx.translate(drone.x + drone.width / 2, screenY + drone.height / 2);
-
-    // Dynamic banking tilt when drifting horizontally, plus recoil kick
     ctx.rotate((drone.bankAngle || 0) + (drone.recoilAngle || 0));
     ctx.scale(drone.facing, 1);
 
-    // Twin Animated Jet Thruster Flames underneath engines
-    const thrusterFlameH = 7 + Math.sin(Date.now() * 0.035 + drone.x) * 4;
-    const flameGrad = ctx.createLinearGradient(0, drone.height / 2 - 4, 0, drone.height / 2 + thrusterFlameH);
-    flameGrad.addColorStop(0, '#00f0ff');
-    flameGrad.addColorStop(0.5, '#0088ff');
-    flameGrad.addColorStop(1, 'rgba(0, 240, 255, 0)');
-    ctx.fillStyle = flameGrad;
-
-    // Left and right thruster plumes
-    ctx.beginPath();
-    ctx.ellipse(-12, drone.height / 2 + thrusterFlameH / 2, 3, thrusterFlameH / 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(12, drone.height / 2 + thrusterFlameH / 2, 3, thrusterFlameH / 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Dynamic Targeting Laser Sight when tracking and preparing to fire
-    if (drone.shootCooldown < 0.8 && drone.shootCooldown > 0) {
-      const laserAlpha = Math.min(1.0, (0.8 - drone.shootCooldown) / 0.4);
-      const pulseLaser = 0.7 + 0.3 * Math.sin(Date.now() * 0.02);
+    // Telegraphed red targeting laser sightline
+    if (drone.shootCooldown < 0.75 && drone.shootCooldown > 0) {
+      const laserAlpha = Math.min(1.0, (0.75 - drone.shootCooldown) / 0.35);
       ctx.save();
-      ctx.translate(14, 4);
+      ctx.translate(14, 2);
       ctx.rotate(clampedAngle);
-      ctx.strokeStyle = `rgba(255, 42, 75, ${laserAlpha * pulseLaser})`;
-      ctx.lineWidth = 1.5;
-      ctx.shadowColor = '#ff2a4b';
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(240, 0);
-      ctx.stroke();
-
-      // Blinking targeting reticle dot at end of laser
-      ctx.fillStyle = '#ff2a4b';
-      ctx.beginPath();
-      ctx.arc(240, 0, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Drone Main Chassis
-    ctx.drawImage(this.droneImg, sx, sy, sw, sh, -drone.width / 2 - 4, -drone.height / 2 - 4, drone.width + 8, drone.height + 8);
-
-    // Dynamic Cybernetic Optic Sensor (glowing red eye tracking player inside the visor)
-    const eyeOffsetX = Math.cos(clampedAngle) * 4;
-    const eyeOffsetY = Math.sin(clampedAngle) * 3;
-    ctx.fillStyle = '#ff1a3b';
-    ctx.shadowColor = '#ff1a3b';
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.arc(4 + eyeOffsetX, -2 + eyeOffsetY, 3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(4 + eyeOffsetX + 1, -2 + eyeOffsetY, 1.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Rotatable Under-Slung Dual Plasma Turret Cannons
-    ctx.save();
-    ctx.translate(6, 8);
-    ctx.rotate(clampedAngle);
-    // Draw turret barrel
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(0, -3, 14, 6);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(0, -1, 12, 2);
-
-    // Muzzle flash when firing bullet
-    if (drone.shootFlash && drone.shootFlash > 0) {
-      ctx.fillStyle = '#ff3344';
-      ctx.shadowColor = '#ff2a4b';
-      ctx.shadowBlur = 16;
-      ctx.beginPath();
-      ctx.arc(16, 0, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(15, 0, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    }
-    ctx.restore();
-
-    ctx.restore();
-  }
-
-  // Draw Patrol Soldier / Shield Enforcer with dynamic aim tracking, targeting laser, and recoil animation
-  drawSoldier(ctx, soldier, screenY) {
-    if (!this.soldierImg) {
-      ctx.fillStyle = '#64748b';
-      ctx.fillRect(soldier.x, screenY, soldier.width, soldier.height);
-      return;
-    }
-
-    let sx = 40, sy = 30, sw = 135, sh = 145;
-    if (soldier.type === 'SHIELD_ENFORCER') {
-      sx = 30; sy = 510; sw = 170; sh = 160;
-    } else {
-      const walkFrame = Math.floor(Date.now() / 150) % 5;
-      sx = 35 + walkFrame * 165;
-      sy = 30;
-    }
-
-    // Calculate local aim angle
-    let localAimAngle = soldier.aimAngle || 0;
-    if (soldier.facing < 0) {
-      localAimAngle = Math.PI - localAimAngle;
-    }
-    while (localAimAngle > Math.PI) localAimAngle -= Math.PI * 2;
-    while (localAimAngle < -Math.PI) localAimAngle += Math.PI * 2;
-    // Natural human aiming arc (-55° to +55°)
-    const clampedAngle = Math.max(-0.95, Math.min(0.95, localAimAngle));
-
-    ctx.save();
-    ctx.translate(soldier.x + soldier.width / 2, screenY + soldier.height / 2);
-    ctx.scale(soldier.facing, 1);
-
-    // Recoil kickback along aim angle when firing
-    const recoilKick = (soldier.shootFlash && soldier.shootFlash > 0) ? 4.5 : 0;
-    ctx.translate(-Math.cos(clampedAngle) * recoilKick, -Math.sin(clampedAngle) * recoilKick * 0.4);
-
-    // Dynamic Targeting Laser Sight when aiming at Harold prior to firing
-    if (soldier.shootCooldown < 0.7 && soldier.shootCooldown > 0 && Math.abs(clampedAngle) < 1.0) {
-      const laserAlpha = Math.min(1.0, (0.7 - soldier.shootCooldown) / 0.35);
-      const pulseLaser = 0.7 + 0.3 * Math.sin(Date.now() * 0.025);
-      ctx.save();
-      ctx.translate(14, -2);
-      ctx.rotate(clampedAngle);
-      ctx.strokeStyle = `rgba(255, 50, 68, ${laserAlpha * pulseLaser})`;
+      ctx.strokeStyle = `rgba(255, 42, 75, ${laserAlpha * 0.85})`;
       ctx.lineWidth = 1.6;
       ctx.shadowColor = '#ff2a4b';
       ctx.shadowBlur = 8;
@@ -655,40 +587,213 @@ export class SpriteManager {
       ctx.moveTo(0, 0);
       ctx.lineTo(260, 0);
       ctx.stroke();
-
-      // Blinking red lock-on target pip
-      ctx.fillStyle = '#ff3344';
-      ctx.beginPath();
-      ctx.arc(260, 0, 3, 0, Math.PI * 2);
-      ctx.fill();
       ctx.restore();
     }
 
-    // Base Soldier Body (Clean handcrafted pixel art with authentic weapon and riot shield)
-    ctx.drawImage(this.soldierImg, sx, sy, sw, sh, -soldier.width / 2 - 4, -soldier.height / 2 - 4, soldier.width + 8, soldier.height + 8);
+    if (drone.hitFlash && drone.hitFlash > 0) {
+      ctx.filter = 'brightness(2.4) saturate(0.2)';
+    }
 
-    // Natural muzzle flash when firing bullet from weapon tip
-    if (soldier.shootFlash && soldier.shootFlash > 0) {
-      ctx.fillStyle = '#ff3344';
+    ctx.drawImage(this.droneImg, f.x, f.y, f.w, f.h, -drone.width * 0.68, -drone.height * 0.82, drone.width * 1.36, drone.height * 1.64);
+    ctx.restore();
+
+    this.drawEnemyTierOverlay(ctx, drone, screenY);
+  }
+
+  // Draw Cleaned Garrison Trooper / Riot Shield Enforcer using uniform 6-clip Atlas (ZERO text artifacts!)
+  drawSoldier(ctx, soldier, screenY) {
+    if (!this.soldierImg) {
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(soldier.x, screenY, soldier.width, soldier.height);
+      return;
+    }
+
+    let clip = 'patrol';
+    let speed = 135;
+    if (soldier.type === 'SHIELD_ENFORCER') {
+      if (soldier.shieldFlash && soldier.shieldFlash > 0) {
+        clip = 'shieldBlock';
+        speed = 65;
+      } else {
+        clip = 'shieldIdle';
+        speed = 180;
+      }
+    } else {
+      if (soldier.hitFlash && soldier.hitFlash > 0) {
+        clip = 'hurt';
+        speed = 70;
+      } else if ((soldier.shootFlash && soldier.shootFlash > 0) || soldier.isAiming) {
+        clip = 'shoot';
+        speed = 95;
+      } else {
+        clip = 'patrol';
+        speed = 135;
+      }
+    }
+
+    const frameIdx = Math.floor(Date.now() / speed);
+    const f = spriteAtlas.getFrame('soldier', clip, frameIdx) || { x: 0, y: 0, w: 180, h: 168 };
+
+    let localAimAngle = soldier.aimAngle || 0;
+    if (soldier.facing < 0) localAimAngle = Math.PI - localAimAngle;
+    while (localAimAngle > Math.PI) localAimAngle -= Math.PI * 2;
+    while (localAimAngle < -Math.PI) localAimAngle += Math.PI * 2;
+    const clampedAngle = Math.max(-0.95, Math.min(0.95, localAimAngle));
+
+    ctx.save();
+    ctx.translate(soldier.x + soldier.width / 2, screenY + soldier.height / 2);
+
+    // Subtle ground contact shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(0, soldier.height / 2, soldier.width * 0.48, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.scale(soldier.facing, 1);
+
+    const recoilKick = (soldier.shootFlash && soldier.shootFlash > 0) ? 4.5 : 0;
+    ctx.translate(-Math.cos(clampedAngle) * recoilKick, -Math.sin(clampedAngle) * recoilKick * 0.3);
+
+    // Targeting laser warning prior to shot
+    if (soldier.shootCooldown < 0.65 && soldier.shootCooldown > 0 && Math.abs(clampedAngle) < 1.0) {
+      const laserAlpha = Math.min(1.0, (0.65 - soldier.shootCooldown) / 0.35);
+      ctx.save();
+      ctx.translate(14, -2);
+      ctx.rotate(clampedAngle);
+      ctx.strokeStyle = `rgba(255, 50, 68, ${laserAlpha * 0.85})`;
+      ctx.lineWidth = 1.5;
       ctx.shadowColor = '#ff2a4b';
-      ctx.shadowBlur = 14;
+      ctx.shadowBlur = 8;
       ctx.beginPath();
-      ctx.arc(soldier.width / 2 + 6, 2, 6, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(soldier.width / 2 + 2, 2);
-      ctx.lineTo(soldier.width / 2 + 12, 2);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(250, 0);
       ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.restore();
+    }
+
+    if (soldier.hitFlash && soldier.hitFlash > 0) {
+      ctx.filter = 'brightness(2.3) saturate(0.2)';
+    }
+
+    const drawW = soldier.type === 'SHIELD_ENFORCER' ? soldier.width * 1.42 : soldier.width * 1.48;
+    const drawH = soldier.height * 1.24;
+    ctx.drawImage(this.soldierImg, f.x, f.y, f.w, f.h, -drawW / 2, -drawH / 2 - 2, drawW, drawH);
+
+    ctx.restore();
+
+    this.drawEnemyTierOverlay(ctx, soldier, screenY);
+  }
+
+  // Draw the 4 New Expanded Enemy Archetypes (Jetpack Interceptor, Cryo Sniper, Kamikaze Drone, Plasma Mech-Goliath)
+  drawExpandedEnemy(ctx, enemy, screenY) {
+    const cx = enemy.x + enemy.width / 2;
+    const cy = screenY + enemy.height / 2;
+
+    // 2x2 quadrants inside 1024x1024 enemies_new_sheet.png
+    const quadMap = {
+      JETPACK_INTERCEPTOR: { sx: 0, sy: 0, sw: 512, sh: 512 },
+      CRYO_SNIPER: { sx: 512, sy: 0, sw: 512, sh: 512 },
+      KAMIKAZE_DRONE: { sx: 0, sy: 512, sw: 512, sh: 512 },
+      MECH_GOLIATH: { sx: 512, sy: 512, sw: 512, sh: 512 }
+    };
+    const q = quadMap[enemy.type];
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Ground shadow for platform-bound units
+    if (enemy.type === 'CRYO_SNIPER' || enemy.type === 'MECH_GOLIATH') {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(0, enemy.height / 2, enemy.width * 0.5, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Dynamic telegraph visuals BEFORE sprite
+    if (enemy.type === 'CRYO_SNIPER' && enemy.isLocking) {
+      const lockProgress = Math.max(0, Math.min(1, 1 - (enemy.lockTimer || 0) / 1.15));
+      ctx.save();
+      ctx.rotate(enemy.aimAngle || 0);
+      ctx.strokeStyle = lockProgress > 0.75 ? '#ff2a4b' : `rgba(0, 240, 255, ${0.4 + lockProgress * 0.6})`;
+      ctx.lineWidth = lockProgress > 0.75 ? 2.6 : 1.5;
+      ctx.setLineDash(lockProgress > 0.75 ? [] : [8, 6]);
+      ctx.shadowColor = lockProgress > 0.75 ? '#ff2a4b' : '#00f0ff';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.moveTo(12, -4);
+      ctx.lineTo(680, -4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (enemy.type === 'KAMIKAZE_DRONE' && enemy.isDiving) {
+      const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.03);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 60, 20, ${0.5 + pulse * 0.5})`;
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#ff3300';
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.arc(0, 0, enemy.width * 0.72 + pulse * 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Procedural animation bob / bank / spin
+    const t = Date.now() * 0.008 + (enemy.animSeed || 0);
+    if (enemy.type === 'JETPACK_INTERCEPTOR') {
+      ctx.translate(0, Math.sin(t) * 3);
+      ctx.rotate((enemy.vx || 0) * 0.0012);
+    } else if (enemy.type === 'KAMIKAZE_DRONE') {
+      ctx.rotate((enemy.spinAngle || 0));
+    } else if (enemy.type === 'MECH_GOLIATH') {
+      ctx.translate(0, Math.abs(Math.sin(t * 0.7)) * -2);
+    }
+
+    ctx.scale(enemy.facing || 1, 1);
+
+    if (enemy.hitFlash && enemy.hitFlash > 0) {
+      ctx.filter = 'brightness(2.4) saturate(0.2)';
+    }
+
+    if (this.enemiesExpandedImg && q) {
+      const drawW = enemy.width * 1.28;
+      const drawH = enemy.height * 1.28;
+      ctx.drawImage(this.enemiesExpandedImg, q.sx, q.sy, q.sw, q.sh, -drawW / 2, -drawH / 2, drawW, drawH);
+    } else {
+      ctx.fillStyle = '#00f0ff';
+      ctx.fillRect(-enemy.width / 2, -enemy.height / 2, enemy.width, enemy.height);
     }
 
     ctx.restore();
+    this.drawEnemyTierOverlay(ctx, enemy, screenY);
   }
 
-  // Draw Floating Weapon Pickup Model (Shotgun, RPG, Railgun, Rifle) with Holographic Pedestal & Badge
+  // Draw Playing Enemy Death Corpse / Mechanical Explosion Animation
+  drawDyingEffect(ctx, fx, screenY) {
+    const progress = 1 - Math.max(0, fx.life / fx.maxLife);
+    ctx.save();
+    ctx.translate(fx.x + fx.width / 2, screenY + fx.height / 2);
+    ctx.scale(fx.facing || 1, 1);
+    ctx.globalAlpha = Math.max(0, Math.min(1, (fx.life / fx.maxLife) * 1.35));
+
+    if (fx.sheet === 'drone' && this.droneImg) {
+      const len = spriteAtlas.getClipLength('drone', 'death');
+      const f = spriteAtlas.getFrame('drone', 'death', Math.min(len - 1, Math.floor(progress * len)));
+      if (f) {
+        ctx.drawImage(this.droneImg, f.x, f.y, f.w, f.h, -fx.width * 0.85, -fx.height * 0.9, fx.width * 1.7, fx.height * 1.8);
+      }
+    } else if (fx.sheet === 'soldier' && this.soldierImg) {
+      const len = spriteAtlas.getClipLength('soldier', 'death');
+      const f = spriteAtlas.getFrame('soldier', 'death', Math.min(len - 1, Math.floor(progress * len)));
+      if (f) {
+        ctx.drawImage(this.soldierImg, f.x, f.y, f.w, f.h, -fx.width * 0.78, -fx.height * 0.65, fx.width * 1.56, fx.height * 1.3);
+      }
+    }
+    ctx.restore();
+  }
+
+  // Draw Floating Weapon Pickup Model
   drawFloatingWeaponPickup(ctx, weaponId, x, y, floor = 0) {
     const bobY = y + Math.sin(Date.now() * 0.0035 + floor * 1.2) * 5;
     const pulse = 0.6 + 0.4 * Math.sin(Date.now() * 0.006 + floor);
@@ -725,7 +830,6 @@ export class SpriteManager {
 
     ctx.save();
 
-    // 1. Holographic Pedestal on platform surface
     const pedX = x + 16;
     const pedY = y + 26;
     ctx.fillStyle = '#0b1120';
@@ -738,7 +842,6 @@ export class SpriteManager {
     ctx.fill();
     ctx.stroke();
 
-    // 2. Upward Hologram Projection Cone
     const holoGrad = ctx.createLinearGradient(0, pedY, 0, bobY);
     holoGrad.addColorStop(0, `rgba(0, 240, 255, ${0.35 * pulse})`);
     holoGrad.addColorStop(1, 'rgba(0, 240, 255, 0)');
@@ -752,7 +855,6 @@ export class SpriteManager {
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // 3. Floating Weapon Model
     ctx.shadowColor = glowColor;
     ctx.shadowBlur = 14;
     if (img) {
@@ -763,7 +865,6 @@ export class SpriteManager {
     }
     ctx.shadowBlur = 0;
 
-    // 4. Floating Tactical Weapon Name Badge
     const badgeW = label.length * 7 + 16;
     const badgeH = 15;
     const badgeY = bobY - targetH / 2 - 14;
@@ -788,18 +889,14 @@ export class SpriteManager {
     ctx.restore();
   }
 
-  // Draw Tactical Military Ammo Supply Crate
   drawAmmoCrate(ctx, x, y) {
     const pulse = 0.6 + 0.4 * Math.sin(Date.now() * 0.005);
     ctx.save();
-
-    // Ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
     ctx.beginPath();
     ctx.ellipse(x + 18, y + 26, 20, 5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Ammo Crate Sprite
     ctx.shadowColor = '#ffaa00';
     ctx.shadowBlur = 10 * pulse;
     if (this.crateAmmoImg) {
@@ -810,13 +907,11 @@ export class SpriteManager {
     }
     ctx.shadowBlur = 0;
 
-    // Floating Stenciled Label Badge
     const badgeY = y - 12;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.beginPath();
     ctx.roundRect(x - 6, badgeY, 48, 14, 3);
     ctx.fill();
-
     ctx.strokeStyle = '#ffaa00';
     ctx.lineWidth = 1;
     ctx.stroke();
@@ -828,16 +923,12 @@ export class SpriteManager {
     ctx.textAlign = 'center';
     ctx.fillText('AMMO CACHE', x + 18, badgeY + 10);
     ctx.shadowBlur = 0;
-
     ctx.restore();
   }
 
-  // Draw Tactical Medical Armor Crate
   drawMedkitCrate(ctx, x, y) {
     const pulse = 0.6 + 0.4 * Math.sin(Date.now() * 0.005);
     ctx.save();
-
-    // Ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
     ctx.beginPath();
     ctx.ellipse(x + 18, y + 24, 18, 5, 0, 0, Math.PI * 2);
@@ -853,13 +944,11 @@ export class SpriteManager {
     }
     ctx.shadowBlur = 0;
 
-    // Floating Stenciled Label Badge
     const badgeY = y - 12;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.beginPath();
     ctx.roundRect(x - 6, badgeY, 48, 14, 3);
     ctx.fill();
-
     ctx.strokeStyle = '#22c55e';
     ctx.lineWidth = 1;
     ctx.stroke();
@@ -871,11 +960,9 @@ export class SpriteManager {
     ctx.textAlign = 'center';
     ctx.fillText('+40 ARMOR', x + 18, badgeY + 10);
     ctx.shadowBlur = 0;
-
     ctx.restore();
   }
 
-  // Draw Supply Crate or Floating Weapon Item based on item type
   drawCrate(ctx, type, x, y, floor = 0) {
     if (type === 'AMMO' || type === 'AMMO_BOX') {
       this.drawAmmoCrate(ctx, x, y);
@@ -888,22 +975,82 @@ export class SpriteManager {
     }
   }
 
-  // Draw Boss Gunship
+  // Draw Any of the 5 Unique Multi-Phase Sector Bosses
   drawBoss(ctx, boss, screenY) {
-    if (!this.bossImg) {
-      ctx.fillStyle = '#ef4444';
-      ctx.fillRect(boss.x - boss.width / 2, screenY - boss.height / 2, boss.width, boss.height);
-      return;
+    ctx.save();
+    ctx.translate(boss.x, screenY);
+
+    // Phase 2+ Enraged Aura Ring
+    if (boss.phase >= 2) {
+      const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.012);
+      const auraColor = boss.phase >= 3 ? '#ffd700' : '#ff2a4b';
+      ctx.save();
+      ctx.strokeStyle = auraColor;
+      ctx.shadowColor = auraColor;
+      ctx.shadowBlur = 18 * pulse;
+      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.45 + pulse * 0.35;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, boss.width * 0.62, boss.height * 0.62, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
 
-    const rotorFrame = Math.floor(Date.now() / 80) % 4;
-    const sx = 20 + rotorFrame * 245;
-    const sy = 40;
-    const sw = 230;
-    const sh = 130;
+    // Hit flash filter
+    if (boss.hitFlash && boss.hitFlash > 0) {
+      ctx.filter = 'brightness(2.5) saturate(0.2)';
+    }
 
-    ctx.save();
-    ctx.drawImage(this.bossImg, sx, sy, sw, sh, boss.x - boss.width / 2, screenY - boss.height / 2, boss.width, boss.height);
+    // Sector 1: VALKYRIE-9 uses all 5 cleaned animation rows of boss_gunship.png!
+    if (boss.sector === 1 && this.bossImg) {
+      let clip = 'flight';
+      const hpPct = boss.hp / boss.maxHp;
+      if (boss.state === 'ATTACK_A') clip = 'gatling';
+      else if (boss.state === 'ATTACK_B') clip = 'missileSalvo';
+      else if (hpPct < 0.25) clip = 'damaged2';
+      else if (hpPct < 0.55) clip = 'damaged1';
+
+      const frameIdx = Math.floor(Date.now() / 85);
+      const f = spriteAtlas.getFrame('bossGunship', clip, frameIdx) || { x: 0, y: 0, w: 256, h: 200 };
+      const faceDir = boss.vx < -15 ? -1 : 1;
+      ctx.scale(faceDir, 1);
+      ctx.rotate((boss.tilt || 0));
+      ctx.drawImage(this.bossImg, f.x, f.y, f.w, f.h, -boss.width * 0.72, -boss.height * 0.8, boss.width * 1.44, boss.height * 1.6);
+    } else if (this.bossesExpandedImg) {
+      // Sectors 2..5 use 2x2 quadrants of bosses_sheet.png
+      const bossQuad = {
+        2: { sx: 0, sy: 0, sw: 512, sh: 512 },      // TITAN-CORE
+        3: { sx: 512, sy: 0, sw: 512, sh: 512 },    // STRATOS-X
+        4: { sx: 0, sy: 512, sw: 512, sh: 512 },    // EXOSPHERE-1
+        5: { sx: 512, sy: 512, sw: 512, sh: 512 }   // AETHELRED-PRIME
+      }[boss.sector] || { sx: 0, sy: 0, sw: 512, sh: 512 };
+
+      const bob = Math.sin(Date.now() * 0.005) * 5;
+      ctx.translate(0, bob);
+      if (boss.sector === 3 && boss.vx > 20) ctx.scale(-1, 1); // Stratos-X jet faces direction of strafe
+      ctx.rotate(boss.tilt || 0);
+      ctx.drawImage(
+        this.bossesExpandedImg,
+        bossQuad.sx, bossQuad.sy, bossQuad.sw, bossQuad.sh,
+        -boss.width * 0.68, -boss.height * 0.68,
+        boss.width * 1.36, boss.height * 1.36
+      );
+
+      // TITAN-CORE Exposed Weakpoint Pulse during vulnerability window
+      if (boss.sector === 2 && boss.coreExposed) {
+        const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.025);
+        ctx.fillStyle = `rgba(255, 220, 40, ${0.5 + pulse * 0.4})`;
+        ctx.shadowColor = '#ffaa00';
+        ctx.shadowBlur = 24;
+        ctx.beginPath();
+        ctx.arc(0, -6, 18 + pulse * 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-boss.width / 2, -boss.height / 2, boss.width, boss.height);
+    }
+
     ctx.restore();
   }
 }

@@ -18,6 +18,32 @@ export const PHYSICS = {
   JUMP_BUFFER_TIME: 0.12
 };
 
+export const ACROBATICS = {
+  DASH_SPEED: 880,
+  DASH_DURATION: 0.16,
+  DASH_COOLDOWN: 1.05,
+  DASH_IFRAMES: 0.24,
+  SLIDE_SPEED: 540,
+  SLIDE_DURATION: 0.42,
+  SLIDE_HEIGHT: 28,
+  SLIDE_VAULT_BOOST: -840,
+  GRAPPLE_RANGE: 400,
+  GRAPPLE_PULL_SPEED: 940,
+  GRAPPLE_COOLDOWN: 1.75,
+  CORKSCREW_WINDOW: 0.30,
+  CORKSCREW_BOOST: -640,
+  HITSTOP_SMALL: 0.025,
+  HITSTOP_MEDIUM: 0.045,
+  HITSTOP_LARGE: 0.095
+};
+
+export const ENEMY_TIERS = {
+  1: { tier: 1, name: 'RECRUIT', badge: 'I', color: '#94a3b8', hpMult: 1.0, dmgMult: 1.0, fireMult: 1.0, scoreMult: 1.0, hasShield: false },
+  2: { tier: 2, name: 'VETERAN', badge: 'II', color: '#f59e0b', hpMult: 1.35, dmgMult: 1.15, fireMult: 0.88, scoreMult: 1.4, hasShield: false },
+  3: { tier: 3, name: 'ELITE', badge: 'III', color: '#00f0ff', hpMult: 1.75, dmgMult: 1.3, fireMult: 0.76, scoreMult: 1.9, hasShield: false },
+  4: { tier: 4, name: 'APEX', badge: 'IV', color: '#ff2a85', hpMult: 2.25, dmgMult: 1.5, fireMult: 0.66, scoreMult: 2.6, hasShield: true }
+};
+
 export const PLATFORM_CONFIG = {
   STEP_HEIGHT: 85,
   MIN_WIDTH: 100,

@@ -2,6 +2,7 @@ import { assets } from '../assets/AssetLoader.js';
 import { sprites } from '../assets/SpriteManager.js';
 import { sounds } from '../audio/SoundEffects.js';
 import { music } from '../audio/MusicEngine.js';
+import { ACROBATICS } from './Constants.js';
 import { Player } from './Player.js';
 import { PlatformManager } from './PlatformManager.js';
 import { WeaponManager } from '../combat/Weapons.js';
@@ -10,6 +11,7 @@ import { ParticleSystem } from '../juice/ParticleSystem.js';
 import { ComboManager } from '../juice/ComboManager.js';
 import { InteractiveBackground } from '../juice/InteractiveBackground.js';
 import { PostProcessing } from '../juice/PostProcessing.js';
+import { CutsceneManager } from '../story/CutsceneManager.js';
 
 export class Game {
   constructor(canvas) {
@@ -30,10 +32,13 @@ export class Game {
     this.combos = new ComboManager();
     this.interactiveBg = new InteractiveBackground(document.getElementById('interactive-bg-wrap'));
     this.postProcessing = new PostProcessing(this.canvas);
+    this.cutscenes = new CutsceneManager(this);
     this.music = music;
 
-    // Apply saved screen shake multiplier
     this.particles.shakeMultiplier = this.postProcessing.settings.shakeMultiplier;
+
+    // Single-owner Hit-Stop timer (real-time deadline so overlapping hits never desync time)
+    this.hitStopTimer = 0;
 
     this.state = 'MENU';
     this.score = 0;
@@ -41,7 +46,6 @@ export class Game {
     this.highFloor = parseInt(localStorage.getItem('wartower_highfloor') || '0', 10);
     this.unlockedCheckpoint = parseInt(localStorage.getItem('wartower_checkpoint') || '0', 10);
 
-    // Initial camera centered on Harold
     this.cameraY = this.player.y - (this.height * 0.65);
     this.dangerY = 1400;
     this.dangerSpeed = 35;
@@ -52,19 +56,133 @@ export class Game {
 
     this.defeatedBosses = new Set();
     this.announcedSectors = new Set();
-    this.commsKeyHandler = null;
 
     this.keys = {};
     this.mouse = {
       canvasX: this.width / 2,
       canvasY: this.height / 2,
       leftDown: false,
-      rightDown: false
+      rightDown: false,
+      middleDown: false
     };
 
     this.setupInputs();
     this.setupComboCallbacks();
+    this.setupDebugHooks();
     this.updateMenuStats();
+  }
+
+  triggerHitStop(duration = ACROBATICS.HITSTOP_MEDIUM) {
+    this.hitStopTimer = Math.max(this.hitStopTimer, duration);
+  }
+
+  setupDebugHooks() {
+    window.__GAME_DEBUG__ = {
+      getState: () => ({
+        state: this.state,
+        score: this.score,
+        highFloor: this.highFloor,
+        floor: this.player ? this.player.highestFloor : 0,
+        lastLandedFloor: this.player ? this.player.lastLandedFloor : 0,
+        hp: this.player ? this.player.hp : 0,
+        adrenaline: this.player ? this.player.adrenaline : 0,
+        playerAction: this.player ? this.player.currentAction : 'NONE',
+        playerPos: this.player ? { x: Math.round(this.player.x), y: Math.round(this.player.y), vx: Math.round(this.player.vx), vy: Math.round(this.player.vy) } : null,
+        isDashing: !!(this.player && this.player.isDashing),
+        isSliding: !!(this.player && this.player.isSliding),
+        isGrappling: !!(this.player && this.player.isGrappling),
+        isInvulnerable: !!(this.player && this.player.isInvulnerable),
+        dashCooldown: this.player ? this.player.dashCooldown : 0,
+        weapon: this.weapons ? this.weapons.currentWeapon.id : 'RIFLE',
+        enemyCount: this.enemies ? this.enemies.enemies.length : 0,
+        enemies: this.enemies ? this.enemies.enemies.map((e) => ({
+          type: e.type,
+          tier: e.tier,
+          hp: e.hp,
+          maxHp: e.maxHp,
+          overshield: e.overshield,
+          aiState: e.aiState
+        })) : [],
+        dyingEffectsCount: this.enemies ? this.enemies.dyingEffects.length : 0,
+        totalKills: this.enemies ? this.enemies.totalKills : 0,
+        comboCount: this.combos ? this.combos.comboCount : 0,
+        boss: this.enemies && this.enemies.boss ? {
+          id: this.enemies.boss.id,
+          name: this.enemies.boss.name,
+          sector: this.enemies.boss.sector,
+          hp: this.enemies.boss.hp,
+          maxHp: this.enemies.boss.maxHp,
+          phase: this.enemies.boss.phase,
+          state: this.enemies.boss.state,
+          shieldNodes: this.enemies.boss.shieldNodes ? this.enemies.boss.shieldNodes.length : 0,
+          activeWarning: this.enemies.boss.activeWarning,
+          hazardsCount: this.enemies.boss.hazards ? this.enemies.boss.hazards.length : 0
+        } : null,
+        activeCutscene: this.cutscenes && this.cutscenes.activeCutscene ? this.cutscenes.activeCutscene.id : null,
+        cutsceneBeat: this.cutscenes ? this.cutscenes.beatIndex : 0,
+        activeRadio: this.cutscenes && this.cutscenes.activeRadio ? this.cutscenes.activeRadio.text : null,
+        assetsLoaded: assets.loaded
+      }),
+      startMission: (floor = 0, skipIntro = true) => {
+        this.startMission(floor, { skipIntro });
+      },
+      warpToFloor: (floor) => {
+        this.startMission(floor, { skipIntro: true });
+      },
+      spawnEnemy: (type, tier = 1, offsetX = 0, offsetY = -120) => {
+        const px = this.player.x + offsetX;
+        const py = this.player.y + offsetY;
+        const plat = this.platforms.platforms.find((p) => p.floor === this.player.lastLandedFloor) || this.platforms.platforms[0];
+        return this.enemies.spawnEnemyDirect(type, tier, px, py, plat);
+      },
+      spawnBoss: (sectorNum = 1, withIntro = false) => {
+        const floor = sectorNum * 50;
+        this.enemies.reset();
+        this.defeatedBosses.delete(floor);
+        this.enemies.spawnCheckpointBoss(floor, this.cameraY, this.width);
+        this.music.setState('BOSS');
+        if (withIntro) {
+          this.cutscenes.play(`BOSS_INTRO_${sectorNum}`, () => {
+            this.state = 'PLAYING';
+          });
+        }
+        return this.enemies.boss;
+      },
+      damageBoss: (amount) => {
+        if (!this.enemies.boss) return null;
+        if (this.enemies.boss.shieldNodes && this.enemies.boss.shieldNodes.length > 0) {
+          this.enemies.boss.shieldNodes = [];
+        }
+        const res = this.enemies.bossController.damageBoss(amount, this.particles);
+        if (res.killed) this.killBoss();
+        return res;
+      },
+      triggerCutscene: (id) => {
+        return this.cutscenes.play(id, () => {
+          this.state = 'PLAYING';
+        });
+      },
+      triggerRadioComm: (floor) => {
+        this.cutscenes.checkFloorComms(floor);
+      },
+      setGodMode: (enabled) => {
+        if (this.player) this.player.godMode = !!enabled;
+      },
+      setWeapon: (weaponKey) => {
+        this.weapons.setWeapon(weaponKey);
+        this.updateHUD();
+      },
+      clearEnemies: () => {
+        this.enemies.enemies = [];
+        this.enemies.enemyBullets = [];
+      },
+      stepFrames: (count = 10) => {
+        for (let i = 0; i < count; i++) {
+          this.update(1 / 60);
+        }
+        this.render();
+      }
+    };
   }
 
   resizeCanvas() {
@@ -93,34 +211,35 @@ export class Game {
 
   setupInputs() {
     window.addEventListener('keydown', (e) => {
-      // Audio unlocking on first user interaction
       sounds.init();
       this.music.init();
 
-      // Prevent spacebar from triggering focused DOM buttons & page scrolling
+      if (this.state === 'CUTSCENE') return;
+
       if (e.code === 'Space') {
         e.preventDefault();
       }
 
       this.keys[e.code] = true;
 
-      // Settings / Pause shortcut
       if ((e.code === 'Escape' || e.code === 'KeyP') && (this.state === 'PLAYING' || this.state === 'SETTINGS')) {
         e.preventDefault();
         this.toggleSettingsModal();
         return;
       }
 
-      // Only launch from menu on Spacebar if strictly in MENU state
       if (e.code === 'Space' && this.state === 'MENU') {
-        this.startMission();
+        const dossier = document.getElementById('dossier-modal');
+        const tutorial = document.getElementById('tutorial-modal');
+        if ((dossier && dossier.classList.contains('active')) || (tutorial && tutorial.classList.contains('active'))) {
+          return;
+        }
+        this.startMission(0);
       }
     });
 
     window.addEventListener('keyup', (e) => {
-      if (e.code === 'Space') {
-        e.preventDefault();
-      }
+      if (e.code === 'Space') e.preventDefault();
       this.keys[e.code] = false;
     });
 
@@ -140,11 +259,13 @@ export class Game {
       sounds.init();
       this.music.init();
       if (e.button === 0) this.mouse.leftDown = true;
+      if (e.button === 1) { e.preventDefault(); this.mouse.middleDown = true; }
       if (e.button === 2) this.mouse.rightDown = true;
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouse.leftDown = false;
+      if (e.button === 1) this.mouse.middleDown = false;
       if (e.button === 2) this.mouse.rightDown = false;
     });
 
@@ -192,9 +313,10 @@ export class Game {
           titleEl.style.color = rankColor;
         }
 
-        // Military Rank Shield Badge
         if (badge && letter) {
           letter.innerText = rankLetter;
+          // Responsive rank sizing so SS and SSS never overflow shield badge!
+          letter.dataset.len = String(rankLetter.length);
           badge.style.borderColor = rankColor;
           badge.style.boxShadow = `0 0 25px ${rankColor}`;
         }
@@ -217,8 +339,7 @@ export class Game {
     };
   }
 
-  startMission(startingFloor = 0) {
-    // Unfocus all DOM buttons to prevent spacebar re-triggering click events!
+  startMission(startingFloor = 0, options = {}) {
     if (document.activeElement && document.activeElement.blur) {
       document.activeElement.blur();
     }
@@ -227,7 +348,7 @@ export class Game {
     sounds.init();
     this.music.init();
     sprites.init();
-    this.state = 'PLAYING';
+    this.hitStopTimer = 0;
     this.score = startingFloor > 0 ? startingFloor * 500 : 0;
 
     const startingSector = Math.min(5, Math.floor(startingFloor / 50) + 1);
@@ -247,8 +368,8 @@ export class Game {
     this.weapons.setWeapon(startingFloor >= 100 ? 'RAILGUN' : (startingFloor >= 50 ? 'RPG' : 'RIFLE'));
     this.enemies.reset();
     this.combos.reset();
+    this.cutscenes.resetRunComms();
 
-    // Mission start spawn shockwave
     this.postProcessing.addShockwave(
       this.player.x + this.player.width / 2,
       this.player.y + this.player.height,
@@ -258,8 +379,6 @@ export class Game {
     );
 
     this.cameraY = this.player.y - (this.height * 0.65);
-
-    // Freeze thermal fluid at checkpoint/start until player climbs into next sector
     this.currentCheckpointFloor = startingFloor;
     this.dangerPaused = true;
     this.dangerY = this.cameraY + this.height + 400;
@@ -267,14 +386,24 @@ export class Game {
 
     const dangerWarning = document.getElementById('danger-warning');
     if (dangerWarning) dangerWarning.style.display = 'none';
-
-    const commsModal = document.getElementById('campaign-modal');
-    if (commsModal) commsModal.classList.remove('active');
     const bossHud = document.getElementById('boss-hud');
     if (bossHud) bossHud.classList.add('hidden');
 
     document.getElementById('main-menu').classList.remove('active');
     document.getElementById('game-over-modal').classList.remove('active');
+    const dossier = document.getElementById('dossier-modal');
+    if (dossier) dossier.classList.remove('active');
+
+    // Play Campaign Prologue Cutscene on first fresh Floor-0 deployment!
+    const shouldPlayIntro = startingFloor === 0 && !options.skipIntro && !this.cutscenes.introSeen;
+    if (shouldPlayIntro) {
+      this.cutscenes.play('INTRO', () => {
+        this.state = 'PLAYING';
+      });
+    } else {
+      this.state = 'PLAYING';
+    }
+
     this.updateHUD();
   }
 
@@ -338,6 +467,12 @@ export class Game {
 
   update(dt) {
     this.lastDt = dt;
+
+    // Always advance Cutscene typewriter & Radio Comms in real time
+    if (this.cutscenes) {
+      this.cutscenes.update(dt);
+    }
+
     if (this.state !== 'PLAYING') {
       this.particles.update(dt, this.platforms.platforms);
       this.postProcessing.update(dt, this.player);
@@ -353,9 +488,16 @@ export class Game {
       return;
     }
 
+    // Single-owner Hit-Stop freeze: shake & post-processing keep decaying in real time!
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      this.particles.update(dt * 0.25, this.platforms.platforms);
+      this.postProcessing.update(dt, this.player);
+      return;
+    }
+
     const effectiveDt = this.player.isOverdrive ? dt * 0.5 : dt;
 
-    // Advance liquid thermal fluid wave time and bubbles
     this.fluidTime = (this.fluidTime || 0) + effectiveDt;
     if (this.fluidBubbles) {
       for (const b of this.fluidBubbles) {
@@ -369,7 +511,6 @@ export class Game {
       }
     }
 
-    // 360° Cursor Aiming Angle
     const playerScreenY = this.player.y - this.cameraY;
     const playerScreenX = this.player.x + this.player.width / 2;
     this.player.aimAngle = Math.atan2(
@@ -377,10 +518,8 @@ export class Game {
       this.mouse.canvasX - playerScreenX
     );
 
-    // Inputs
     this.player.handleInput(this.keys, this.mouse, effectiveDt);
 
-    // Continuous shoot on mouse hold
     if (this.mouse.leftDown && this.weapons.canFire()) {
       const recoil = this.weapons.shoot(
         this.player.x + this.player.width / 2,
@@ -394,11 +533,23 @@ export class Game {
       }
     }
 
-    // Update Player & Platforms
-    this.player.update(effectiveDt, this.platforms.platforms, this.cameraY, this.particles, this.combos, this.width);
+    // Pass enemies & boss to Player for Grapple Zip-Hook targeting!
+    this.player.update(
+      effectiveDt,
+      this.platforms.platforms,
+      this.cameraY,
+      this.particles,
+      this.combos,
+      this.width,
+      this.enemies.enemies,
+      this.enemies.boss
+    );
     this.platforms.update(effectiveDt, this.cameraY, this.player);
 
-    // Check if player touched and claimed a Checkpoint floor
+    // Live Non-Blocking Radio Comms check
+    this.cutscenes.checkFloorComms(this.player.highestFloor);
+
+    // Checkpoint Claim & Multi-Phase Sector Boss Engagement (FL 50, 100, 150, 200, 250)
     if (this.player.reachedCheckpoint) {
       const cpFloor = this.player.reachedCheckpoint;
       this.player.reachedCheckpoint = null;
@@ -407,9 +558,8 @@ export class Game {
         localStorage.setItem('wartower_checkpoint', this.unlockedCheckpoint.toString());
       }
       this.currentCheckpointFloor = cpFloor;
-      // Completely pause thermal fluid from rising while player is on checkpoint
       this.dangerPaused = true;
-      this.dangerY = this.cameraY + this.height + 600; // Drop far below screen
+      this.dangerY = this.cameraY + this.height + 600;
       this.score += 2500;
       this.particles.addFloatingText(
         this.player.x + this.player.width / 2,
@@ -420,28 +570,24 @@ export class Game {
       );
       this.updateMenuStats();
 
-      // Trigger Sector Boss Encounter if not already defeated in this run!
-      if (cpFloor > 0 && cpFloor % 50 === 0 && !this.defeatedBosses.has(cpFloor)) {
+      const sectorNum = Math.round(cpFloor / 50);
+      if (cpFloor > 0 && cpFloor % 50 === 0 && sectorNum <= 5 && !this.defeatedBosses.has(cpFloor)) {
         this.enemies.spawnCheckpointBoss(cpFloor, this.cameraY, this.width);
         this.music.setState('BOSS');
         this.postProcessing.addShockwave(this.width / 2, this.cameraY + 160, 420, '#ff2a4b', 0.8);
         this.postProcessing.triggerAberration(0.85, 0.5);
-        this.particles.addFloatingText(
-          this.player.x + this.player.width / 2,
-          this.player.y - 70,
-          '⚠ SECTOR BOSS INCOMING! ⚠',
-          '#ff2a4b',
-          28
-        );
+
+        // Invoke live Boss Arrival Cutscene!
+        this.cutscenes.play(`BOSS_INTRO_${sectorNum}`, () => {
+          this.state = 'PLAYING';
+        });
       }
     }
 
-    // Keep danger strictly frozen while fighting a boss
     if (this.enemies.boss) {
       this.dangerPaused = true;
       this.dangerY = this.cameraY + this.height + 600;
     } else if (this.dangerPaused && this.player.highestFloor > this.currentCheckpointFloor + 1) {
-      // Unpause when player proceeds beyond the checkpoint floor into higher elevation
       this.dangerPaused = false;
       this.dangerY = this.cameraY + this.height + 250;
       this.particles.addFloatingText(
@@ -453,7 +599,6 @@ export class Game {
       );
     }
 
-    // Procedural enemy spawning as Harold ascends (within 850px radar above camera)
     for (const plat of this.platforms.platforms) {
       if (!plat.enemiesSpawned && plat.floor > 1 && plat.type !== 'CHECKPOINT') {
         if (plat.y > this.cameraY - 850 && plat.y < this.cameraY + this.height + 200) {
@@ -463,9 +608,6 @@ export class Game {
       }
     }
 
-    // Boss at floor 35+ (currently disabled until boss arenas are ready)
-    this.enemies.checkBossSpawn(this.player.highestFloor, this.cameraY, this.width);
-
     this.weapons.update(effectiveDt, this.particles);
     this.enemies.update(effectiveDt, this.player, this.particles, this.cameraY, this.width);
     this.particles.update(effectiveDt, this.platforms.platforms);
@@ -473,13 +615,11 @@ export class Game {
 
     this.handleCollisions();
 
-    // Camera upward smooth tracking
     const targetCameraY = this.player.y - (this.height * 0.65);
     if (targetCameraY < this.cameraY) {
       this.cameraY += (targetCameraY - this.cameraY) * 9 * effectiveDt;
     }
 
-    // Rising danger line (strictly frozen while at checkpoint staging decks)
     if (!this.dangerPaused) {
       this.dangerSpeed = 35 + Math.min(160, this.player.highestFloor * 1.6);
       this.dangerY -= this.dangerSpeed * effectiveDt;
@@ -491,8 +631,7 @@ export class Game {
       dangerWarning.style.display = (!this.dangerPaused && dangerDist < 160) ? 'flex' : 'none';
     }
 
-    // Check Death (ensure danger line cannot kill when paused off-screen)
-    if (this.player.hp <= 0 || (!this.dangerPaused && this.player.y > this.dangerY) || this.player.y > this.cameraY + this.height + 80) {
+    if (!this.player.godMode && (this.player.hp <= 0 || (!this.dangerPaused && this.player.y > this.dangerY) || this.player.y > this.cameraY + this.height + 80)) {
       this.gameOver();
     }
 
@@ -506,10 +645,8 @@ export class Game {
       );
     }
 
-    // Update Post-Processing pipeline
     this.postProcessing.update(effectiveDt, this.player);
 
-    // Update Music dynamics
     const currentElevation = this.player ? this.player.highestFloor : 0;
     const currentSector = Math.min(5, Math.floor(currentElevation / 50) + 1);
     this.music.setSector(currentSector);
@@ -531,16 +668,11 @@ export class Game {
     const pw = this.player.width;
     const ph = this.player.height;
 
-    // 1. Supply Pickups (Floating Weapons, Ammo Crates, and Medkit Armor Crates)
+    // 1. Supply Pickups
     for (const plat of this.platforms.platforms) {
       const handlePickup = (crateKey, crateProp, x, y) => {
         if (!crateKey || !plat.active) return;
-        if (
-          px + pw > x &&
-          px < x + 36 &&
-          py + ph > y &&
-          py < y + 32
-        ) {
+        if (px + pw > x && px < x + 36 && py + ph > y && py < y + 32) {
           sounds.playCratePickup();
           if (crateKey === 'MEDKIT') {
             this.player.hp = Math.min(this.player.maxHp, this.player.hp + 40);
@@ -552,14 +684,12 @@ export class Game {
               this.particles.addFloatingText(px + pw / 2, py - 20, `+AMMO (${this.weapons.ammo})`, '#ffaa00', 20);
               this.particles.addSparks(x + 18, y + 14, 16, '#ffaa00');
             } else {
-              // Default rifle: grants tactical adrenaline surge & score
               this.player.adrenaline = Math.min(this.player.maxAdrenaline, this.player.adrenaline + 35);
               this.score += 500;
               this.particles.addFloatingText(px + pw / 2, py - 20, '+OVERDRIVE SURGE!', '#00f0ff', 20);
               this.particles.addSparks(x + 18, y + 14, 16, '#00f0ff');
             }
           } else {
-            // Player collects the floating weapon itself!
             this.weapons.setWeapon(crateKey);
             this.score += 250;
             this.particles.addFloatingText(px + pw / 2, py - 24, `${crateKey} EQUIPPED!`, '#ffd700', 22);
@@ -569,10 +699,7 @@ export class Game {
         }
       };
 
-      // Primary pickup
       handlePickup(plat.hasCrate, 'hasCrate', plat.crateX, plat.crateY);
-
-      // Secondary pickup (e.g. checkpoint heavy weapon cache)
       if (plat.hasCrate2) {
         handlePickup(plat.hasCrate2, 'hasCrate2', plat.crate2X, plat.crate2Y);
       }
@@ -585,22 +712,23 @@ export class Game {
         px + pw > e.x &&
         px < e.x + e.width &&
         py + ph >= e.y &&
-        py + ph <= e.y + 24 &&
+        py + ph <= e.y + 26 &&
         this.player.vy > 40
       ) {
         this.player.stompRebound(this.particles);
+        this.triggerHitStop(ACROBATICS.HITSTOP_MEDIUM);
         this.postProcessing.addShockwave(e.x + e.width / 2, e.y + e.height / 2, 170, '#ffd700', 0.35);
-        e.hp -= 50;
+        const dead = this.enemies.damageEnemy(e, 55);
         this.combos.addCombo(1, true);
         this.particles.addFloatingText(e.x + e.width / 2, e.y - 12, 'CRUSH STOMP!', '#ffd700', 20);
 
-        if (e.hp <= 0) {
+        if (dead) {
           this.killEnemy(e, i);
         }
       }
     }
 
-    // 3A. Beams vs Hazards, Boss & Enemies (Instant high-energy Plasma Rail beam)
+    // 3A. Beams vs Hazards, Boss Shield Nodes, Boss & Enemies
     for (const b of this.weapons.beams) {
       if (b.hasCollided) continue;
       b.hasCollided = true;
@@ -614,7 +742,6 @@ export class Game {
         return Math.hypot(cx - (x1 + t * dx), cy - (y1 + t * dy));
       };
 
-      // Check Hazard laser spikes
       for (const plat of this.platforms.platforms) {
         if (plat.type === 'HAZARD' && plat.active && !plat.isHazardDestroyed && plat.hp > 0) {
           const pcx = plat.x + plat.width / 2;
@@ -634,46 +761,76 @@ export class Game {
         }
       }
 
-      // Check Boss
       if (this.enemies.boss) {
         const boss = this.enemies.boss;
+        // Check Shield Nodes first
+        if (boss.shieldNodes && boss.shieldNodes.length > 0) {
+          for (let ni = boss.shieldNodes.length - 1; ni >= 0; ni--) {
+            const node = boss.shieldNodes[ni];
+            if (distToSeg(node.x, node.y, b.x1, b.y1, b.x2, b.y2) < 26) {
+              node.hp -= b.damage;
+              node.hitFlash = 0.14;
+              this.particles.addSparks(node.x, node.y, 14, '#00f0ff');
+              if (node.hp <= 0) {
+                sounds.playExplosion(false);
+                this.particles.addExplosion(node.x, node.y, false);
+                boss.shieldNodes.splice(ni, 1);
+                this.particles.addFloatingText(node.x, node.y - 16, 'SHIELD NODE DESTROYED!', '#00f0ff', 16);
+              }
+            }
+          }
+        }
         if (distToSeg(boss.x, boss.y, b.x1, b.y1, b.x2, b.y2) < boss.width / 2 + 20) {
-          boss.hp -= b.damage;
+          const res = this.enemies.bossController.damageBoss(b.damage, this.particles);
           this.particles.addSparks(boss.x, boss.y, 14, '#00f0ff');
-          if (boss.hp <= 0) this.killBoss();
+          if (res.phaseBreak) {
+            this.triggerHitStop(ACROBATICS.HITSTOP_LARGE);
+            this.postProcessing.addShockwave(boss.x, boss.y, 380, '#ff2a4b', 0.6);
+          }
+          if (res.killed) this.killBoss();
         }
       }
 
-      // Check Enemies
       for (let ei = this.enemies.enemies.length - 1; ei >= 0; ei--) {
         const e = this.enemies.enemies[ei];
         const ecx = e.x + e.width / 2;
         const ecy = e.y + e.height / 2;
         if (distToSeg(ecx, ecy, b.x1, b.y1, b.x2, b.y2) < Math.max(e.width, e.height) / 2 + 16) {
-          e.hp -= b.damage;
+          const dead = this.enemies.damageEnemy(e, b.damage);
           this.particles.addSparks(ecx, ecy, 14, '#00f0ff');
           this.particles.addFloatingText(ecx, e.y - 16, `-${b.damage}`, '#00f0ff', 20);
-          if (e.hp <= 0) {
-            this.killEnemy(e, ei);
-          }
+          if (dead) this.killEnemy(e, ei);
         }
       }
     }
 
-    // 3B. Projectiles vs Hazards & Enemies
+    // 3B. Projectiles vs Shootable Boss Missiles, Hazards, Shield Nodes, Boss & Enemies
     for (let pi = this.weapons.projectiles.length - 1; pi >= 0; pi--) {
       const proj = this.weapons.projectiles[pi];
 
-      // Destructible Hazard Laser Spikes
+      // Shoot down homing boss missiles mid-air!
+      let hitMissile = false;
+      for (let mbi = this.enemies.enemyBullets.length - 1; mbi >= 0; mbi--) {
+        const eb = this.enemies.enemyBullets[mbi];
+        if (!eb.shootable) continue;
+        if (Math.hypot(proj.x - eb.x, proj.y - eb.y) < eb.radius + proj.radius + 10) {
+          sounds.playExplosion(false);
+          this.particles.addExplosion(eb.x, eb.y, false);
+          this.particles.addFloatingText(eb.x, eb.y - 14, 'MISSILE INTERCEPTED! +300', '#00f0ff', 14);
+          this.score += 300;
+          this.enemies.enemyBullets.splice(mbi, 1);
+          if (proj.type !== 'PLASMA') this.weapons.projectiles.splice(pi, 1);
+          hitMissile = true;
+          break;
+        }
+      }
+      if (hitMissile && proj.type !== 'PLASMA') continue;
+
+      // Destructible Hazard Spikes
       let hitHazard = false;
       for (const plat of this.platforms.platforms) {
         if (plat.type === 'HAZARD' && plat.active && !plat.isHazardDestroyed && plat.hp > 0) {
-          if (
-            proj.x >= plat.x &&
-            proj.x <= plat.x + plat.width &&
-            proj.y >= plat.y - 10 &&
-            proj.y <= plat.y + plat.height + 8
-          ) {
+          if (proj.x >= plat.x && proj.x <= plat.x + plat.width && proj.y >= plat.y - 10 && proj.y <= plat.y + plat.height + 8) {
             plat.hp -= proj.damage;
             this.particles.addSparks(proj.x, proj.y, 8, '#ff2a4b');
             sounds.playWallKick();
@@ -695,9 +852,7 @@ export class Game {
               this.player.adrenaline = Math.min(this.player.maxAdrenaline, this.player.adrenaline + 15);
             }
 
-            if (proj.type !== 'PLASMA') {
-              this.weapons.projectiles.splice(pi, 1);
-            }
+            if (proj.type !== 'PLASMA') this.weapons.projectiles.splice(pi, 1);
             hitHazard = true;
             break;
           }
@@ -705,46 +860,61 @@ export class Game {
       }
       if (hitHazard && proj.type !== 'PLASMA') continue;
 
-      // Boss
+      // Boss & Orbiting Shield Nodes
       if (this.enemies.boss) {
         const b = this.enemies.boss;
+        let hitNode = false;
+        if (b.shieldNodes && b.shieldNodes.length > 0) {
+          for (let ni = b.shieldNodes.length - 1; ni >= 0; ni--) {
+            const node = b.shieldNodes[ni];
+            if (Math.hypot(proj.x - node.x, proj.y - node.y) < 20) {
+              node.hp -= proj.damage;
+              node.hitFlash = 0.14;
+              this.particles.addSparks(node.x, node.y, 10, '#00f0ff');
+              if (node.hp <= 0) {
+                sounds.playExplosion(false);
+                this.particles.addExplosion(node.x, node.y, false);
+                b.shieldNodes.splice(ni, 1);
+                this.triggerHitStop(ACROBATICS.HITSTOP_MEDIUM);
+                this.particles.addFloatingText(node.x, node.y - 16, 'SHIELD NODE DOWN!', '#00f0ff', 16);
+              }
+              if (proj.type !== 'PLASMA') this.weapons.projectiles.splice(pi, 1);
+              hitNode = true;
+              break;
+            }
+          }
+        }
+        if (hitNode && proj.type !== 'PLASMA') continue;
+
         if (
           proj.x >= b.x - b.width / 2 &&
           proj.x <= b.x + b.width / 2 &&
           proj.y >= b.y - b.height / 2 &&
           proj.y <= b.y + b.height / 2
         ) {
-          b.hp -= proj.damage;
-          this.particles.addSparks(proj.x, proj.y, 6, '#ff2a4b');
+          const res = this.enemies.bossController.damageBoss(proj.damage, this.particles);
+          this.particles.addSparks(proj.x, proj.y, 6, res.blocked ? '#00f0ff' : '#ff2a4b');
           if (proj.type === 'ROCKET') {
             sounds.playExplosion(true);
             this.particles.addExplosion(proj.x, proj.y, true);
             this.postProcessing.addShockwave(proj.x, proj.y, 240, '#ff4400', 0.45);
           }
-          if (proj.type !== 'PLASMA') {
-            this.weapons.projectiles.splice(pi, 1);
+          if (proj.type !== 'PLASMA') this.weapons.projectiles.splice(pi, 1);
+          if (res.phaseBreak) {
+            this.triggerHitStop(ACROBATICS.HITSTOP_LARGE);
+            this.postProcessing.addShockwave(b.x, b.y, 400, '#ff2a4b', 0.65);
           }
-          if (b.hp <= 0) {
-            this.killBoss();
-          }
+          if (res.killed) this.killBoss();
           if (proj.type !== 'PLASMA') continue;
         }
       }
 
-      // Regular Enemies
+      // Regular & Expanded Enemies
       for (let ei = this.enemies.enemies.length - 1; ei >= 0; ei--) {
         const e = this.enemies.enemies[ei];
-        if (
-          proj.x >= e.x &&
-          proj.x <= e.x + e.width &&
-          proj.y >= e.y &&
-          proj.y <= e.y + e.height
-        ) {
-          // If plasma projectile, check pierce hit list to avoid multi-hitting on same frame
+        if (proj.x >= e.x && proj.x <= e.x + e.width && proj.y >= e.y && proj.y <= e.y + e.height) {
           if (proj.type === 'PLASMA') {
-            if (proj.hitList && proj.hitList.has(e)) {
-              continue;
-            }
+            if (proj.hitList && proj.hitList.has(e)) continue;
             if (proj.hitList) proj.hitList.add(e);
           }
 
@@ -752,14 +922,14 @@ export class Game {
             const isHittingFront = (proj.vx < 0 && e.facing > 0) || (proj.vx > 0 && e.facing < 0);
             if (isHittingFront) {
               sounds.playWallKick();
-              e.shieldFlash = 0.22;
+              e.shieldFlash = 0.28;
               this.particles.addSparks(proj.x, proj.y, 10, '#38bdf8');
               this.weapons.projectiles.splice(pi, 1);
               break;
             }
           }
 
-          e.hp -= proj.damage;
+          const dead = this.enemies.damageEnemy(e, proj.damage);
           const sparkColor = proj.type === 'PLASMA' ? '#00f0ff' : '#ff3b30';
           this.particles.addSparks(proj.x, proj.y, 8, sparkColor);
 
@@ -769,29 +939,25 @@ export class Game {
             this.postProcessing.addShockwave(proj.x, proj.y, 200, '#ff6600', 0.35);
           }
 
-          if (proj.type !== 'PLASMA') {
-            this.weapons.projectiles.splice(pi, 1);
-          }
+          if (proj.type !== 'PLASMA') this.weapons.projectiles.splice(pi, 1);
 
-          if (e.hp <= 0) {
-            this.killEnemy(e, ei);
-          }
+          if (dead) this.killEnemy(e, ei);
           break;
         }
       }
     }
 
-    // 4. Enemy Bullets vs Player
+    // 4. Enemy Bullets vs Player (Air-Dash i-frames evade cleanly!)
     for (let bi = this.enemies.enemyBullets.length - 1; bi >= 0; bi--) {
       const eb = this.enemies.enemyBullets[bi];
-      if (
-        eb.x >= px &&
-        eb.x <= px + pw &&
-        eb.y >= py &&
-        eb.y <= py + ph
-      ) {
-        this.player.takeDamage(eb.damage, this.particles);
-        this.postProcessing.triggerDamage(eb.damage);
+      if (eb.x >= px && eb.x <= px + pw && eb.y >= py && eb.y <= py + ph) {
+        if (this.player.isInvulnerable) {
+          this.particles.addFloatingText(px + pw / 2, py - 18, 'PHASE EVADE!', '#00f0ff', 14);
+          this.enemies.enemyBullets.splice(bi, 1);
+          continue;
+        }
+        const tookHit = this.player.takeDamage(eb.damage, this.particles);
+        if (tookHit) this.postProcessing.triggerDamage(eb.damage);
         this.enemies.enemyBullets.splice(bi, 1);
       }
     }
@@ -799,17 +965,44 @@ export class Game {
 
   killEnemy(e, index) {
     sounds.playExplosion(false);
-    this.particles.addExplosion(e.x + e.width / 2, e.y + e.height / 2, false);
+    const cx = e.x + e.width / 2;
+    const cy = e.y + e.height / 2;
+    this.particles.addExplosion(cx, cy, e.type === 'MECH_GOLIATH');
     if (this.interactiveBg) this.interactiveBg.triggerExplosion(0.35);
-    this.postProcessing.addShockwave(e.x + e.width / 2, e.y + e.height / 2, 140, '#00f0ff', 0.3);
+    this.postProcessing.addShockwave(cx, cy, e.type === 'MECH_GOLIATH' ? 220 : 140, e.tierColor || '#00f0ff', 0.3);
+
+    // Spawn clean sprite-sheet death animation (soldier knockdown / drone explosion)!
+    this.enemies.addDeathEffect(e);
     this.enemies.enemies.splice(index, 1);
     this.enemies.totalKills++;
 
-    const killPts = e.type === 'SHIELD_ENFORCER' ? 500 : 250;
-    this.score += killPts;
-    this.player.adrenaline = Math.min(this.player.maxAdrenaline, this.player.adrenaline + 20);
+    // Kamikaze Drone chain-blast on mid-air kill!
+    if (e.type === 'KAMIKAZE_DRONE') {
+      this.enemies.triggerKamikazeChainBlast(cx, cy, this.particles);
+      // Clean up any chain-killed neighbors
+      for (let i = this.enemies.enemies.length - 1; i >= 0; i--) {
+        if (this.enemies.enemies[i].hp <= 0) {
+          this.enemies.addDeathEffect(this.enemies.enemies[i]);
+          this.enemies.enemies.splice(i, 1);
+          this.enemies.totalKills++;
+          this.score += 300;
+        }
+      }
+    }
 
-    this.particles.addFloatingText(e.x + e.width / 2, e.y, `+${killPts}`, '#00f0ff', 18);
+    // Aerial kill resets Air-Dash cooldown and grants subtle hit-stop!
+    if (!this.player.isGrounded) {
+      this.player.resetDashCooldown();
+    }
+    if (e.tier >= 3 || e.type === 'MECH_GOLIATH') {
+      this.triggerHitStop(ACROBATICS.HITSTOP_SMALL);
+    }
+
+    const killPts = e.scoreValue || 250;
+    this.score += killPts;
+    this.player.adrenaline = Math.min(this.player.maxAdrenaline, this.player.adrenaline + (e.tier >= 3 ? 28 : 20));
+
+    this.particles.addFloatingText(cx, e.y, `+${killPts}`, e.tierColor || '#00f0ff', 18);
     this.combos.addCombo(1, true);
   }
 
@@ -817,98 +1010,40 @@ export class Game {
     sounds.playExplosion(true);
     const b = this.enemies.boss;
     const bossFloor = b ? b.floor : this.currentCheckpointFloor;
+    const sectorNum = b ? b.sector : Math.max(1, Math.round(bossFloor / 50));
+
     this.defeatedBosses.add(bossFloor);
-    this.particles.addExplosion(b.x, b.y, true);
-    this.particles.addExplosion(b.x - 50, b.y + 25, true);
-    this.particles.addExplosion(b.x + 50, b.y - 25, true);
+    this.triggerHitStop(ACROBATICS.HITSTOP_LARGE);
+    if (b) {
+      this.particles.addExplosion(b.x, b.y, true);
+      this.particles.addExplosion(b.x - 50, b.y + 25, true);
+      this.particles.addExplosion(b.x + 50, b.y - 25, true);
+      this.postProcessing.addShockwave(b.x, b.y, 480, '#ffd700', 0.85);
+    }
     if (this.interactiveBg) this.interactiveBg.triggerExplosion(1.5);
-    this.postProcessing.addShockwave(b.x, b.y, 480, '#ffd700', 0.85);
     this.postProcessing.triggerAberration(1.0, 0.7);
     this.music.setState('PLAYING');
-    this.score += 50000;
+
+    const bossReward = sectorNum >= 5 ? 150000 : 50000;
+    this.score += bossReward;
     this.enemies.boss = null;
-    this.particles.addFloatingText(this.width / 2, this.cameraY + 200, '★ SECTOR BOSS DESTROYED! +50,000 ★', '#ffd700', 30);
+    this.enemies.enemyBullets = [];
+    this.particles.addFloatingText(this.width / 2, this.cameraY + 200, `★ SECTOR BOSS DESTROYED! +${bossReward.toLocaleString()} ★`, '#ffd700', 28);
     this.combos.addCombo(10, true);
 
-    // Trigger Campaign Story Cutscene Modal!
-    this.showCampaignTransmission(bossFloor);
-  }
-
-  showCampaignTransmission(floor) {
-    this.state = 'COMMS_CUTSCENE';
-    // Full armor restore on victory
+    // Restore armor & ammo before Victory Cutscene
     this.player.hp = this.player.maxHp;
     this.player.adrenaline = this.player.maxAdrenaline;
-    // Replenish special weapon ammo
     this.weapons.addAmmo(30);
 
-    const modal = document.getElementById('campaign-modal');
-    const titleEl = document.getElementById('comms-dialogue-header');
-    const msgEl = document.getElementById('comms-dialogue-text');
-    const proceedBtn = document.getElementById('btn-comms-proceed');
-
-    const sectorNum = Math.max(1, Math.floor(floor / 50));
-    const commsData = {
-      1: {
-        title: 'SECTOR 01 SECURED // ELEVATION GRANTED',
-        msg: 'Outstanding performance, Vanguard! Valkyrie-9 Gunship has been neutralized. The ground citadel gates are open. Ascend into the Sector 02 Citadel Shaft and watch out for internal electrical storms!'
-      },
-      2: {
-        title: 'SECTOR 02 BREACHED // REACTOR OVERLOAD',
-        msg: 'Incredible combat execution! Titan-Core Dreadnought has been eliminated. The internal reactor is breaching. Climb through the storm deck into Sector 03 Atmospheric Spires!'
-      },
-      3: {
-        title: 'SECTOR 03 CLEARED // EXOSPHERE CLEARANCE',
-        msg: 'Stratos-X is down! You have broken through the cloud barrier into the Sector 04 Orbital Space Elevator! Prepare for low-gravity ascent and cosmic defense satellites!'
-      },
-      4: {
-        title: 'ORBITAL APEX DOMINATED // SUPREME VICTORY',
-        msg: 'MISSION ACCOMPLISHED! Overlord neutralized. The orbital citadel is liberated. You are an elite legend of the War Tower!'
-      }
-    };
-
-    const d = commsData[sectorNum] || commsData[1];
-    if (titleEl) titleEl.innerText = d.title;
-    if (msgEl) msgEl.innerText = d.msg;
-
-    if (modal) {
-      modal.classList.add('active');
-    }
-
-    if (this.commsKeyHandler) {
-      window.removeEventListener('keydown', this.commsKeyHandler);
-      this.commsKeyHandler = null;
-    }
-
-    const closeComms = () => {
-      if (this.state !== 'COMMS_CUTSCENE') return;
-      if (this.commsKeyHandler) {
-        window.removeEventListener('keydown', this.commsKeyHandler);
-        this.commsKeyHandler = null;
-      }
-      if (proceedBtn) proceedBtn.blur();
-      if (modal) modal.classList.remove('active');
+    const cutsceneId = sectorNum >= 5 ? 'CAMPAIGN_FINALE' : `BOSS_VICTORY_${sectorNum}`;
+    this.cutscenes.play(cutsceneId, () => {
       this.state = 'PLAYING';
-      this.canvas.focus();
-      // Super launch boost when resuming into next sector!
       this.player.vy = -680;
       this.player.adrenaline = 100;
       this.particles.addSparks(this.player.x + this.player.width / 2, this.player.y + this.player.height, 28, '#00f0ff');
-      sounds.playJump(3);
-    };
-
-    if (proceedBtn) {
-      proceedBtn.onclick = () => closeComms();
-    }
-
-    // Support Space / Enter key
-    this.commsKeyHandler = (e) => {
-      if (this.state === 'COMMS_CUTSCENE' && (e.code === 'Space' || e.code === 'Enter')) {
-        e.preventDefault();
-        closeComms();
-      }
-    };
-    window.addEventListener('keydown', this.commsKeyHandler);
+      sounds.playJump('spring');
+    });
   }
 
   showSectorBanner(sectorNum, sectorName, subtitle) {
@@ -921,7 +1056,6 @@ export class Game {
     if (subEl) subEl.innerText = subtitle;
 
     banner.classList.remove('hidden');
-    // Sound effect
     sounds.playComboFanfare(5);
 
     setTimeout(() => {
@@ -954,7 +1088,6 @@ export class Game {
     if (weaponName) weaponName.innerText = this.weapons.currentWeapon.name;
     if (ammoCount) ammoCount.innerText = this.weapons.ammo === Infinity ? '∞' : this.weapons.ammo.toString();
 
-    // Weapon Preview Icon
     if (weaponIcon) {
       const weaponIcons = {
         RIFLE: '/assets/pickup_rifle.png',
@@ -963,12 +1096,9 @@ export class Game {
         RAILGUN: '/assets/pickup_railgun.png'
       };
       const iconSrc = weaponIcons[this.weapons.currentWeapon.id] || weaponIcons.RIFLE;
-      if (weaponIcon.getAttribute('src') !== iconSrc) {
-        weaponIcon.setAttribute('src', iconSrc);
-      }
+      if (weaponIcon.getAttribute('src') !== iconSrc) weaponIcon.setAttribute('src', iconSrc);
     }
 
-    // Special Ammo Capacity Gauge
     const typeCodeEl = document.getElementById('weapon-type-code');
     const ammoPctEl = document.getElementById('ammo-pct-text');
     if (typeCodeEl) {
@@ -989,10 +1119,11 @@ export class Game {
       }
     }
 
-    // Dedicated Boss Health Bar
+    // Dedicated Multi-Phase Boss Health Bar
     const bossHud = document.getElementById('boss-hud');
     const bossNameEl = document.getElementById('boss-name');
     const bossSectorEl = document.getElementById('boss-sector-tag');
+    const bossPhaseEl = document.getElementById('boss-phase-tag');
     const bossBarFill = document.getElementById('boss-bar-fill');
     const bossHpText = document.getElementById('boss-bar-hp-text');
 
@@ -1000,9 +1131,13 @@ export class Game {
       const b = this.enemies.boss;
       if (bossHud) bossHud.classList.remove('hidden');
       if (bossNameEl) bossNameEl.innerText = b.name;
-      if (bossSectorEl) bossSectorEl.innerText = b.sectorTag || 'SECTOR BOSS';
+      if (bossSectorEl) bossSectorEl.innerText = b.activeWarning || b.sectorTag || 'SECTOR BOSS';
+      if (bossPhaseEl) bossPhaseEl.innerText = `PHASE ${b.phase}/${b.maxPhases || 2}`;
       if (bossBarFill) bossBarFill.style.width = `${Math.max(0, (b.hp / b.maxHp) * 100)}%`;
-      if (bossHpText) bossHpText.innerText = `${Math.ceil(b.hp)} / ${b.maxHp} HP`;
+      if (bossHpText) {
+        const shieldTxt = b.shieldNodes && b.shieldNodes.length > 0 ? ` · SHIELD NODES: ${b.shieldNodes.length}` : '';
+        bossHpText.innerText = `${Math.ceil(Math.max(0, b.hp))} / ${b.maxHp} HP${shieldTxt}`;
+      }
     } else if (bossHud) {
       bossHud.classList.add('hidden');
     }
@@ -1022,44 +1157,31 @@ export class Game {
     let closestDist = Infinity;
     let targetFound = false;
 
-    // Check boss first
     if (this.enemies && this.enemies.boss) {
       const b = this.enemies.boss;
       const d = Math.hypot(b.x - worldMouseX, b.y - worldMouseY);
-      if (d < 140) {
-        closestDist = d;
-        targetFound = true;
-      }
+      if (d < 140) { closestDist = d; targetFound = true; }
     }
 
-    // Check regular enemies
     if (this.enemies && this.enemies.enemies) {
       for (const e of this.enemies.enemies) {
-        const ecx = e.x + e.width / 2;
-        const ecy = e.y + e.height / 2;
-        const d = Math.hypot(ecx - worldMouseX, ecy - worldMouseY);
-        if (d < 95 && d < closestDist) {
-          closestDist = d;
-          targetFound = true;
-        }
+        const d = Math.hypot(e.x + e.width / 2 - worldMouseX, e.y + e.height / 2 - worldMouseY);
+        if (d < 95 && d < closestDist) { closestDist = d; targetFound = true; }
       }
     }
 
     if (targetFound) {
       crosshair.classList.add('locked');
-      const meters = Math.max(12, Math.round(closestDist * 0.6));
-      lockLabel.innerText = `LOCK: ${meters}m`;
+      lockLabel.innerText = `LOCK: ${Math.max(12, Math.round(closestDist * 0.6))}m`;
     } else {
       crosshair.classList.remove('locked');
-      const floor = this.player ? this.player.highestFloor : 0;
-      lockLabel.innerText = `ELEV: FL-${floor}`;
+      lockLabel.innerText = `ELEV: FL-${this.player ? this.player.highestFloor : 0}`;
     }
   }
 
   render() {
     this.ctx.clearRect(0, 0, this.width, this.height);
 
-    // 1. Continuous Multi-Sector Interactive Living Background (Renders bgSector1 to bgSector5 seamlessly)
     if (this.interactiveBg) {
       this.interactiveBg.render(
         this.ctx,
@@ -1075,7 +1197,6 @@ export class Game {
 
     const currentElevation = this.player && Number.isFinite(this.player.highestFloor) ? this.player.highestFloor : 0;
 
-    // Trigger sector entry alerts as player crosses elevation milestones:
     const checkAnnouncement = (floorThreshold, secNum, name, sub) => {
       if (currentElevation >= floorThreshold && !this.announcedSectors.has(secNum)) {
         this.announcedSectors.add(secNum);
@@ -1090,25 +1211,14 @@ export class Game {
     this.ctx.save();
     this.ctx.translate(this.particles.shakeOffsetX, this.particles.shakeOffsetY);
 
-    // 2. High-Tech Sci-Fi Fortress Modular Wall Pillars (Left & Right with smooth parallax scroll)
     sprites.drawFortressWalls(this.ctx, this.width, this.height, this.cameraY);
-
-    // 3. Render Platforms
     this.platforms.render(this.ctx, this.cameraY);
-
-    // 4. Render Weapons & Projectiles
     this.weapons.render(this.ctx, this.cameraY);
-
-    // 5. Render Enemies
     this.enemies.render(this.ctx, this.cameraY);
-
-    // 6. Render Player Commando with dynamic equipped weapon
     this.player.render(this.ctx, this.cameraY, this.weapons.currentWeapon.id);
-
-    // 7. Render Particles & Floating Text
     this.particles.render(this.ctx, this.cameraY);
 
-    // 8. Rising Liquid Thermal Fluid (Multi-Wave Molten Plasma Simulation)
+    // Rising Liquid Thermal Fluid
     if (!this.dangerPaused) {
       const dangerScreenY = this.dangerY - this.cameraY;
       if (dangerScreenY < this.height + 120) {
@@ -1116,7 +1226,6 @@ export class Game {
         const step = 16;
         const ptsCount = Math.ceil(this.width / step) + 1;
 
-        // Layer 1: Background Dark Crimson Magma Wave
         this.ctx.beginPath();
         this.ctx.moveTo(0, this.height);
         for (let i = 0; i <= ptsCount; i++) {
@@ -1134,7 +1243,6 @@ export class Game {
         this.ctx.fillStyle = bgFluidGrad;
         this.ctx.fill();
 
-        // Layer 2: Foreground Molten Thermal Liquid Wave
         const frontWavePts = [];
         this.ctx.beginPath();
         this.ctx.moveTo(0, this.height);
@@ -1155,7 +1263,6 @@ export class Game {
         this.ctx.fillStyle = fgFluidGrad;
         this.ctx.fill();
 
-        // Layer 3: Glowing Liquid Meniscus & Foam Crest Line
         this.ctx.beginPath();
         for (let i = 0; i < frontWavePts.length; i++) {
           const pt = frontWavePts[i];
@@ -1174,7 +1281,6 @@ export class Game {
         this.ctx.stroke();
         this.ctx.shadowBlur = 0;
 
-        // Layer 4: Boiling Magma Bubbles
         if (this.fluidBubbles) {
           for (const b of this.fluidBubbles) {
             const bScreenY = dangerScreenY + b.relDepth;
@@ -1194,7 +1300,6 @@ export class Game {
 
     this.ctx.restore();
 
-    // 9. Master Screen-Space Post-Processing FX Pass (Shockwaves, Speed Warps, Vignettes, Bullet-Time)
     if (this.postProcessing) {
       this.postProcessing.render(this.ctx, this.width, this.height, this.cameraY, this.player);
     }

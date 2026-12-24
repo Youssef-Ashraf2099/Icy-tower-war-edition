@@ -161,16 +161,28 @@
         <div class="sector-banner-deco right"></div>
       </div>
 
-      <!-- Bottom: Dynamic Boss Health Bar (Centered at Bottom above keybinds) -->
+      <!-- Bottom: Dynamic Multi-Phase Boss Health Bar -->
       <div id="boss-hud" class="boss-hud-bar hidden">
         <div class="boss-hud-header">
-          <div class="boss-warning-tag"><span class="blink-symbol">⚠</span> BOSS ENGAGEMENT <span class="blink-symbol">⚠</span></div>
+          <div class="boss-warning-tag"><span class="blink-symbol">⚠</span> <span id="boss-phase-tag">PHASE 1/2</span></div>
           <div id="boss-name" class="boss-title">APEX GUNSHIP: VALKYRIE-9</div>
           <div id="boss-sector-tag" class="boss-sector">SECTOR 01 FLAGSHIP</div>
         </div>
         <div class="boss-bar-frame">
           <div id="boss-bar-fill" class="boss-bar-fill" style="width: 100%;"></div>
-          <div id="boss-bar-hp-text" class="boss-bar-text">450 / 450 HP</div>
+          <div id="boss-bar-hp-text" class="boss-bar-text">520 / 520 HP</div>
+        </div>
+      </div>
+
+      <!-- Non-Blocking Live Radio Comms Toast -->
+      <div id="radio-comms-toast" class="radio-comms-toast hidden">
+        <img id="radio-portrait" src="/assets/story/portrait_vance.png" alt="Comms" class="radio-portrait-img" />
+        <div class="radio-comms-body">
+          <div class="radio-comms-top">
+            <span class="radio-live-dot">● LIVE COMMLINK</span>
+            <span id="radio-speaker-name" class="radio-speaker-name">DIR. ELENA VANCE</span>
+          </div>
+          <div id="radio-message" class="radio-message">Telemetry locked. Ascend the tower!</div>
         </div>
       </div>
 
@@ -184,10 +196,11 @@
       <!-- Bottom Keybinds Hint -->
       <div class="bottom-intel-bar">
         <span>[A/D] SPRINT</span>
-        <span>[W/SPACE] SUPER-JUMP</span>
-        <span>[MOUSE] 360° AIM & SHOOT</span>
-        <span>[S] STOMP</span>
-        <span>[R-CLICK] ADRENALINE</span>
+        <span>[W/SPACE] JUMP</span>
+        <span>[E/C] AIR-DASH</span>
+        <span>[S] SLIDE / STOMP</span>
+        <span>[Q] ZIP-HOOK</span>
+        <span>[R-CLICK] OVERDRIVE</span>
       </div>
     </div>
 
@@ -224,7 +237,15 @@
             <div class="hex-btn-label">FAST DEPLOY <span class="checkpoint-target-text">(FL-50)</span></div>
           </button>
 
-          <!-- 2. SETTINGS / CONTROLS Button -->
+          <!-- 2. STORY DOSSIER / CAMPAIGN CODEX Button -->
+          <button id="btn-dossier" class="concept-hex-btn btn-dossier-hex" title="Operation Skybreaker Story, Enemy Intel & Boss Dossiers">
+            <div class="hex-badge">
+              <img src="/assets/hex_icon_lightning.png" alt="Story Dossier" class="hex-badge-img" />
+            </div>
+            <div class="hex-btn-label">STORY DOSSIER</div>
+          </button>
+
+          <!-- 3. SETTINGS / CONTROLS Button -->
           <button id="btn-tutorial" class="concept-hex-btn btn-settings-hex" title="Combat Controls & Briefing">
             <div class="hex-badge">
               <img src="/assets/hex_icon_gear.png" alt="Settings" class="hex-badge-img" />
@@ -368,11 +389,19 @@
               <span class="ctrl-desc">Fire — shoot down for rocket-jump recoil boost</span>
             </div>
             <div class="ctrl-row">
-              <span class="key-badge">S</span>
-              <span class="ctrl-desc">Aerial Stomp — slam enemy heads for reset jump</span>
+              <span class="key-badge">E / C / 2×A/D</span>
+              <span class="ctrl-desc">Air-Dash / Blink Roll — brief i-frames, resets on aerial kill</span>
             </div>
             <div class="ctrl-row">
-              <span class="key-badge">Right Click</span>
+              <span class="key-badge">Q / Mid-Click</span>
+              <span class="ctrl-desc">Electromagnetic Zip-Hook — grapple overhead platforms or enemies</span>
+            </div>
+            <div class="ctrl-row">
+              <span class="key-badge">S (Ground/Air)</span>
+              <span class="ctrl-desc">Sprint Combat Slide (+ Jump to Vault) · Aerial Head-Stomp</span>
+            </div>
+            <div class="ctrl-row">
+              <span class="key-badge">Right Click / F</span>
               <span class="ctrl-desc">Adrenaline Surge — bullet-time when meter full</span>
             </div>
             <div class="ctrl-row">
@@ -416,6 +445,64 @@
             <span class="key-hint">[SPACE / CLICK]</span>
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- Cinematic 2.35:1 Cutscene Overlay Engine -->
+    <div id="cutscene-overlay" class="cutscene-overlay hidden">
+      <div class="cutscene-letterbox top">
+        <span id="cutscene-act-title" class="cutscene-act-title">OPERATION SKYBREAKER // ACT I</span>
+        <button id="btn-cutscene-skip" class="cutscene-skip-btn">SKIP [ESC] ⏭</button>
+      </div>
+      <div id="cutscene-backdrop" class="cutscene-backdrop"></div>
+      <div class="cutscene-vignette"></div>
+
+      <!-- Dramatic Boss Arrival Title-Card Slam -->
+      <div id="cutscene-boss-splash" class="cutscene-boss-splash hidden">
+        <div id="splash-boss-code" class="splash-boss-code">SECTOR 01 FLAGSHIP</div>
+        <div id="splash-boss-name" class="splash-boss-name">VALKYRIE-9</div>
+        <div id="splash-boss-sub" class="splash-boss-sub">APEX ASSAULT GUNSHIP</div>
+      </div>
+
+      <!-- Dialogue Card -->
+      <div id="cutscene-dialogue-card" class="cutscene-dialogue-card">
+        <div class="cutscene-portrait-wrap">
+          <img id="cutscene-portrait" src="/assets/story/portrait_vance.png" alt="Speaker" class="cutscene-portrait-img" />
+          <div id="cutscene-speaker-name" class="cutscene-speaker-name">DIR. ELENA VANCE</div>
+          <div id="cutscene-speaker-role" class="cutscene-speaker-role">HQ TACTICAL COMMAND</div>
+        </div>
+        <div class="cutscene-text-col">
+          <div id="cutscene-beat-header" class="cutscene-beat-header">PRIORITY TRANSMISSION</div>
+          <div id="cutscene-dialogue-text" class="cutscene-dialogue-text"></div>
+          <div id="cutscene-rewards-row" class="comms-rewards-row hidden"></div>
+          <div class="cutscene-controls-row">
+            <div id="cutscene-beat-dots" class="cutscene-beat-dots"></div>
+            <button id="btn-cutscene-next" class="cutscene-next-btn">CONTINUE [SPACE / CLICK] →</button>
+          </div>
+        </div>
+      </div>
+      <div class="cutscene-letterbox bottom"></div>
+    </div>
+
+    <!-- Story Dossier / Campaign Codex Modal -->
+    <div id="dossier-modal" class="screen-modal">
+      <div class="tactical-modal-card dossier-modal-card">
+        <div class="tac-modal-header">
+          <span class="tac-modal-tag">OPERATION SKYBREAKER // CLASSIFIED INTEL</span>
+          <h2 class="tac-modal-title">STORY &amp; TACTICAL DOSSIER</h2>
+        </div>
+
+        <div class="settings-tabs-row dossier-tabs-row">
+          <button class="dossier-tab-btn active" data-dtab="dtab-acts">5-ACT CAMPAIGN</button>
+          <button class="dossier-tab-btn" data-dtab="dtab-enemies">ENEMY INTEL (7)</button>
+          <button class="dossier-tab-btn" data-dtab="dtab-bosses">BOSS FILES (5)</button>
+        </div>
+
+        <div id="dtab-acts" class="dossier-tab-pane active"></div>
+        <div id="dtab-enemies" class="dossier-tab-pane"></div>
+        <div id="dtab-bosses" class="dossier-tab-pane"></div>
+
+        <button id="btn-close-dossier" class="btn-tac-back">← RETURN TO COMMAND</button>
       </div>
     </div>
 

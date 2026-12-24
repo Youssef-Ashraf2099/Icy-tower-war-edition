@@ -446,16 +446,31 @@ export class InteractiveBackground {
 
       // Parallax offsets
       const totalOffsetX = (safeW - scaledW) / 2 + this.tiltX + this.playerSwayX + (safeShakeX * 0.4);
+      // Seamless vertical tiling using alternating vertical mirror (eliminates hard horizontal cut seams!)
       const parallaxFactor = 0.16;
-      const bgYOffset = ((safeCamY * parallaxFactor) % scaledH + scaledH) % scaledH;
-      const startY = -bgYOffset + this.tiltY + (safeShakeY * 0.4);
+      const worldScrollY = safeCamY * parallaxFactor;
+      const baseTileIndex = Math.floor(worldScrollY / scaledH);
+      const localOffset = ((worldScrollY % scaledH) + scaledH) % scaledH;
+      const startY = -localOffset + this.tiltY + (safeShakeY * 0.4);
 
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
 
-      // Seamless vertical tiling
-      for (let y = startY - scaledH; y < safeH + scaledH; y += scaledH) {
-        ctx.drawImage(img, totalOffsetX, y, scaledW, scaledH);
+      for (let tileDelta = -1; tileDelta <= 2; tileDelta++) {
+        const tileIndex = baseTileIndex + tileDelta;
+        const y = startY + tileDelta * scaledH;
+        if (y + scaledH < -60 || y > safeH + 60) continue;
+
+        const isMirrored = Math.abs(tileIndex) % 2 === 1;
+        if (isMirrored) {
+          ctx.save();
+          ctx.translate(0, y + scaledH);
+          ctx.scale(1, -1);
+          ctx.drawImage(img, totalOffsetX, 0, scaledW, scaledH + 1);
+          ctx.restore();
+        } else {
+          ctx.drawImage(img, totalOffsetX, y, scaledW, scaledH + 1);
+        }
       }
       ctx.restore();
     };
